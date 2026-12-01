@@ -34,6 +34,49 @@
 
 5. 其他已知限制：arXiv/RSS 解析器是最小 Atom/XML 提取器；GitHub 适配器无分页与限速恢复；社区适配器为关闭的安全 stub。
 
+## 一键安装
+
+情报台是纯 Node.js（>= 22）CLI，零依赖。**任意终端环境**都能一键装，覆盖普通终端、dsh 手机终端、Termux 等手机第三方终端、WSL、macOS/Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Eleithetia/qingxi-intelligence-desk-p2/main/install.sh | bash
+```
+
+脚本做四件事：检查 Node.js ≥ 22 → 克隆（已存在则 `git pull --ff-only`）→ 生成 `llm-env.sh` 模板 → 跑 `node src/index.js status` 自检。默认装到 `~/qingxi-intelligence-desk`，可用 `QX_INSTALL_DIR=/path` 改。
+
+### Termux / 手机第三方终端（Android）
+
+```bash
+pkg install git nodejs
+curl -fsSL https://raw.githubusercontent.com/Eleithetia/qingxi-intelligence-desk-p2/main/install.sh | bash
+```
+
+### dsh 手机 App 的终端
+
+dsh 内置 Ubuntu 终端自带 node/git，直接跑上面那条 curl 命令即可，无需额外装包。
+
+### Windows（PowerShell / WSL）
+
+有 WSL 就走上面的一键脚本；没有 bash 时手动三行：
+
+```powershell
+winget install OpenJS.NodeJS.LTS   # 装 Node.js 22+
+git clone https://github.com/Eleithetia/qingxi-intelligence-desk-p2.git
+cd qingxi-intelligence-desk-p2
+node src/index.js status
+```
+
+### 手动安装（任何环境）
+
+```bash
+git clone https://github.com/Eleithetia/qingxi-intelligence-desk-p2.git
+cd qingxi-intelligence-desk-p2
+cp llm-env.example.sh llm-env.sh
+node src/index.js status
+```
+
+装完继续看下面的「怎么用」。
+
 ## 怎么用
 
 ### 0. 环境
