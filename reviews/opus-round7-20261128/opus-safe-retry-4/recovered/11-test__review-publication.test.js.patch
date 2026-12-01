@@ -1,0 +1,9 @@
+--- a/test/review-publication.test.js
++++ b/test/review-publication.test.js
+@@
+     score: 80, ...overrides
+   };
+-  return { ...value, entry_hash: computeEntryHash(value) };
++  const entryHash = computeEntryHash(value);
++  return { ...value, entry_hash: entryHash, candidate_hash: entryHash };
+ }

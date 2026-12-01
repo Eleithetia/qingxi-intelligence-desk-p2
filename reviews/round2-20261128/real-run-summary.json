@@ -1,0 +1,43 @@
+{
+  "isolation": {
+    "path": "/tmp/qx-real-clean-final-Fy8yqM/project/",
+    "main_project_data_written": false,
+    "copied": ["src/", "config/", "package.json"],
+    "old_data_present": false
+  },
+  "run": {
+    "run_id": "20261128061325_6e8c0ca1",
+    "mode": "public",
+    "counts": {
+      "signals": 31,
+      "candidates": 31,
+      "events": 19,
+      "fetch_failed": 1,
+      "score_skipped": 31,
+      "score_failed": 0,
+      "checks_triggered": 15
+    },
+    "publication": "NO_PUBLISHED_SNAPSHOT",
+    "isolated_failure": {
+      "source": "official-rss",
+      "fetch_status": "failed",
+      "skip_reason": "HTTP_ERROR",
+      "score_skip_reason": "FETCH_NOT_OK"
+    }
+  },
+  "status": {
+    "node": "v24.22.1",
+    "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+    "prompt_version": "8beec130ae",
+    "prompt_template_version": "d856403cbd",
+    "llm_state": "missing",
+    "budget": {"reserved": 0, "consumed": 0, "limit": 40, "available": 40},
+    "publication": "NO_PUBLISHED_SNAPSHOT"
+  },
+  "provenance_spot_checks": {
+    "arxiv": "arXiv:<id> + version; raw_ref and text_ref present",
+    "biorxiv": "doi:<doi> + version; raw_ref and text_ref present",
+    "github": "repository + release tag; commit populated only for a 40-hex SHA",
+    "official_rss": "publisher/final URL/response diagnostics retained"
+  }
+}

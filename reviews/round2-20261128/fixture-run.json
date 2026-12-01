@@ -1,0 +1,59 @@
+{
+  "run_id": "20261128061631_72214e3b",
+  "manifest": {
+    "schema_version": "p2.run.v1",
+    "run_id": "20261128061631_72214e3b",
+    "started_at": "2026-11-28T06:16:31.117Z",
+    "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+    "config_version": "p2-v1",
+    "methodology_version": "373f097b53ad",
+    "prompt_version": "8beec130ae",
+    "prompt_template_version": "d856403cbd",
+    "profile_id": "709eb040bc33",
+    "rules_version": "7c75b210061d",
+    "profile_snapshot_hash": "709eb040bc33181396be9368500217faeb4366fe2dee2ebb785d7c44ee2dce1d",
+    "rules_snapshot_hash": "7c75b210061d83ffd0a580e0851bf7b5ff5c486266c20583e581778435888e27",
+    "rubric_snapshot_hash": "8beec130aefba91e68bc15736bfed6fa0a66186d3b202445e99c159abd45a708",
+    "source_ids": [
+      "arxiv",
+      "biorxiv",
+      "github",
+      "official-rss"
+    ],
+    "mode": "fixture",
+    "limits": {
+      "max_urls": 8,
+      "concurrency": 3,
+      "per_url_timeout_ms": 20000,
+      "batch_deadline_ms": 120000,
+      "max_redirects": 3,
+      "max_bytes": 2000000
+    },
+    "review_binding": true,
+    "status": "completed",
+    "finished_at": "2026-11-28T06:16:31.151Z",
+    "counts": {
+      "signals": 3,
+      "candidates": 3,
+      "events": 2,
+      "fetch_failed": 0,
+      "score_skipped": 3,
+      "score_failed": 0,
+      "checks_triggered": 0
+    }
+  },
+  "counts": {
+    "signals": 3,
+    "candidates": 3,
+    "events": 2,
+    "fetch_failed": 0,
+    "score_skipped": 3,
+    "score_failed": 0,
+    "checks_triggered": 0
+  },
+  "llm_skipped": 3,
+  "publication": {
+    "run_id": "20261128061631_72214e3b",
+    "file": "/root/workspace/pw/情报台/data/publications/20261128061631_72214e3b.json"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "scope": "round2 local acceptance after Kimi/Opus round1 audit findings",
+  "created_from": "/root/workspace/pw/情报台",
+  "files": {
+    "README.md": "ae39e05ab9379a91e6b8e7adc54b22f108800748bb009c72334e4fc7686b34cf",
+    "src/config.js": "5df80600bc965e1d31503e9815b11614a8b3091815d5977b6440f26561e4f567",
+    "src/index.js": "8e8322da4c8bc88cafa40c0417715ad6e04a1031d9f79cfbfe5f89664b41023c",
+    "src/sources/fetch.js": "2cb6e341bd9bc0c8b4f7b06584a3c782a7c8eb863d74e8569286984b91376cd7",
+    "src/sources/normalize.js": "9627bcbe69bf8fcf383bed1894a6f3a8a0b144473de53a2a0ff42e6ca5e1cf2b",
+    "src/sources/adapters.js": "7ca66b2ea853ecf8f731b70cecf9318ce1ed32b0269d03d5bb7a5e1605e24f30",
+    "src/security/url.js": "218beb11e43f60a12b3a1e9785f7e93800f8e230cda4ee10a965dcbe5fd2ed42",
+    "src/scoring/budget.js": "1b8d1ec6c1127c31802b6ce2c4c6ac07040067b27fc646d58fc15a86b35095ef",
+    "src/scoring/score.js": "3f4ddce5f0020a01bca2e1b47ac619c7a25d4d1e6328cb73fc539a65064167c7",
+    "src/checks.js": "63ed9b8002d98ef0e0780e6a178d0328725364446cb18fbe444bb68528484f9b",
+    "src/reviews.js": "1739c3ef99188f35e1f2763a8c38dc4166367bee338faf3d9fe78e98c84c2b6f",
+    "src/snapshot.js": "17cf19184c2ac590995ebe7117f9c102fe5c03ed001f3fc9293729f190c1ece3",
+    "test/p2-regression.test.js": "cef9a07cafa6fa7b7c3e9481ee0dd677776aa9ec244ab0fc9a67f2cb7120fb80",
+    "reviews/round2-20261128/local-acceptance-round2.md": "1ddba01d0b4b9ebc9b2486ee845c39f179c210e0041fecf2091e66dcc12b4261",
+    "reviews/round2-20261128/self-check-B.log": "5839756b673d6b44e045377688b9e71a812cc3152e71ef2b24740b35e630e4cc",
+    "reviews/round2-20261128/real-run-summary.json": "ec6f00ea3ef8e5997dead75fb4b645ccb09d25517db1962a6dc010e0ceb77580",
+    "reviews/round2-20261128/fixture-run.json": "fdb25ff02c11abb6441c46b644d8aca61c9bc5548b0d66709b05c68f17e9e9a1",
+    "reviews/round2-20261128/fixture-brief.md": "22d921d8784e0b7bc10ebaec9d85356f79fcb6c047201eb26c07527f9ca5ec63",
+    "reviews/round2-20261128/fixture-status.json": "7e68c9751131f475c16dc9571f91c2dbdb8d748881bf617f961460930f96a86d"
+  }
+}

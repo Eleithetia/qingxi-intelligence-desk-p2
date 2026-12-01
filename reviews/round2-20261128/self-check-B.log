@@ -1,0 +1,36 @@
+# Self-check B — 倒数第二步日志摘要
+
+## 1. 静态语法检查
+
+Command:
+```sh
+for f in src/*.js src/security/*.js src/sources/*.js src/scoring/*.js; do node --check "$f" || exit 1; done
+```
+Result: exit 0; no output.
+
+## 2. 完整本地测试
+
+Command:
+```sh
+npm test
+```
+Result: `tests 19`, `pass 19`, `fail 0`, `cancelled 0`, `skipped 0`.
+
+## 3. 干净副本真实 public 流程
+
+Copy scope: only `src/`, `config/`, `package.json`; no old `data/`.
+Command:
+```sh
+node src/index.js run
+```
+Result: exit 0.
+Run: `20261128061325_6e8c0ca1`
+Counts: `signals=31`, `candidates=31`, `events=19`, `fetch_failed=1`, `score_skipped=31`, `score_failed=0`, `checks_triggered=15`.
+Publication: `NO_PUBLISHED_SNAPSHOT`.
+Failure handling: one `official-rss` item was isolated with `HTTP_ERROR`; the batch completed.
+
+## 4. Clean副本 status
+
+Node `v24.22.1`; `config_hash=e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80`; `prompt_version=8beec130ae`; `prompt_template_version=d856403cbd`; `llm_state=missing`; budget `reserved=0`, `consumed=0`, `limit=40`; publication `NO_PUBLISHED_SNAPSHOT`.
+
+This log is evidence of the second-to-last verification sequence; it does not claim that Kimi/Opus independently approved the implementation.

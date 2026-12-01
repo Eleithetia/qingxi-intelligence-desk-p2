@@ -1,0 +1,8 @@
+--- a/test/snapshot.test.js
++++ b/test/snapshot.test.js
+@@
+-  ].map((candidate) => ({ ...candidate, entry_hash: computeEntryHash(candidate) }));
++  ].map((candidate) => {
++    const entryHash = computeEntryHash(candidate);
++    return { ...candidate, entry_hash: entryHash, candidate_hash: entryHash };
++  });

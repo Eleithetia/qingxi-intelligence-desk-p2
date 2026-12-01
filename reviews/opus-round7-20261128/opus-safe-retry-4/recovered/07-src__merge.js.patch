@@ -1,0 +1,13 @@
+--- a/src/merge.js
++++ b/src/merge.js
+@@
+     const evidence = members.map((member, memberIndex) => {
+       const supports = members.some((other, otherIndex) => otherIndex !== memberIndex && sameStableEvidence(
+-        { identity: { key: member.identity_key }, canonicalUrl: member.canonical_url },
+-        { identity: { key: other.identity_key }, canonicalUrl: other.canonical_url }
++        { identity: { key: member.identity?.key }, canonicalUrl: member.canonicalUrl },
++        { identity: { key: other.identity?.key }, canonicalUrl: other.canonicalUrl }
+       ));
+-      const conflictingVersion = member.identity_family && members.some((other, otherIndex) => otherIndex !== memberIndex && other.identity_family === member.identity_family && other.identity_key !== member.identity_key);
++      const conflictingVersion = Boolean(member.identity?.family) && members.some((other, otherIndex) => otherIndex !== memberIndex && other.identity?.family === member.identity?.family && other.identity?.key !== member.identity?.key);
+       return {

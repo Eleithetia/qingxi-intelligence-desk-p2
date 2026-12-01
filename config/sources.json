@@ -1,0 +1,61 @@
+{
+  "config_version": "p2-v1",
+  "sources": [
+    {
+      "id": "arxiv",
+      "type": "paper",
+      "enabled": true,
+      "source_rating": "C",
+      "endpoint": "https://export.arxiv.org/api/query",
+      "categories": [
+        "cs.CR",
+        "cs.IR"
+      ],
+      "query": "all:\"open source intelligence\""
+    },
+    {
+      "id": "biorxiv",
+      "type": "paper",
+      "enabled": false,
+      "source_rating": "C",
+      "endpoint": "https://api.biorxiv.org/details/biorxiv/",
+      "categories": [
+        "neuroscience"
+      ]
+    },
+    {
+      "id": "github",
+      "type": "code",
+      "enabled": true,
+      "source_rating": "S",
+      "endpoint": "https://api.github.com",
+      "repositories": [
+        "smicallef/spiderfoot",
+        "laramies/theHarvester",
+        "sherlock-project/sherlock",
+        "soxoj/maigret",
+        "mxrch/GHunt",
+        "OWASP/Amass",
+        "projectdiscovery/nuclei",
+        "megadose/holehe"
+      ]
+    },
+    {
+      "id": "official-rss",
+      "type": "official",
+      "source_rating": "S",
+      "feeds": [
+        "https://www.bellingcat.com/feed/",
+        "https://medium.com/feed/@sector035"
+      ]
+    },
+    {
+      "id": "community",
+      "type": "community",
+      "enabled": false,
+      "source_rating": "C",
+      "experimental": true,
+      "note": "P2 只保留适配器接口，不纳入默认主体"
+    }
+  ]
+}

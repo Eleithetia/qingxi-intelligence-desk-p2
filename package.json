@@ -1,0 +1,15 @@
+{
+  "name": "qingxi-intelligence-desk-p2",
+  "version": "0.1.0",
+  "private": true,
+  "description": "晴汐情报台 P2: offline-first ingestion, scoring, merging and reviewed snapshots",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/index.js",
+    "run": "node src/index.js run",
+    "brief": "node src/index.js brief",
+    "status": "node src/index.js status"
+  }
+}

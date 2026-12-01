@@ -1,0 +1,2486 @@
+# 晴汐情报台 P2 revised frozen audit material — Round 3
+
+冻结说明：本材料在同一生成时刻从当前工作树读取，包含当前修订后的 config/src/test 与 round2 本地证据；不包含 data/，避免旧运行产物污染审计。只用于独立审计，不是实现授权。
+
+
+===== FILE: config/methodology.md =====
+
+# 三层判断声明
+
+## 事实可信度
+依据原文、方法、版本、数据和可复核证据判断；不使用用户偏好替代事实证据。
+
+## 新闻重要性
+依据相关性、影响范围和时效判断；不把喜欢的来源直接等同于重要。
+
+## 研究解释
+明确所采用的理论或分析框架，并保留替代解释；解释不冒充中立事实。
+
+发布记录必须保留 method_tags、perspective_note、alternative_explanations、evidence_status、reviewed_by、reviewed_at。
+
+
+===== FILE: config/profile.md =====
+
+# 兴趣主题
+
+- 神经科学、脑科学与意识研究
+- AI、大模型、端侧推理、NPU、记忆系统与 Agent
+- 心理学、精神分析与哲学
+- 文学创作与叙事理论
+- 数码硬件与移动生态
+- 医学健康（常见病）
+- 人文社科、历史与经济大势
+- 美食与食品科学
+
+本文件只描述兴趣范围，不定义事实可信度、来源等级或发布门槛。
+
+
+===== FILE: config/rubric.md =====
+
+# P2 五轴评分口径 v1
+
+对每条候选分别评估（0-20）：
+
+1. relevance：与兴趣主题的相关性
+2. novelty：相对已知材料的新颖性
+3. impact：潜在影响与可迁移性
+4. evidence：方法、版本、数据或出处可核查程度
+5. timeliness：时效性
+
+总分为五轴之和（0-100）。评分输入只能包含发布时间、标题、正文摘要；不得包含来源名、来源权重、旧分数、门槛或 tags。模型必须只返回 `{"score": N}`，N 为 0-100 整数。双采样任一次失败，本轮弃评并记录 `score_failed`。S 级判定使用兴趣加权前总分（>=90），兴趣权重仅在后置结算中使用。
+
+
+===== FILE: config/rules.md =====
+
+# 路由与核读规则
+
+- 默认只接收公开 HTTP(S) 内容；需登录的来源记录 AUTH_REQUIRED，不存 cookie。
+- 单轮最多 8 个 URL、并发上限 3、单 URL 超时 20 秒；失败隔离，不吞配置/写入/安全错误。
+- 来源等级、来源权重不进入盲化评分输入，评分后才结算。
+- S 级判定基于兴趣加权前分数；未人工核读的候选不得进入必读发布。
+- 每日 LLM 评分最多 40 次；预算在调用前预留，失败调用仍计入已预留次数。
+- 跨源合并只用确定性 URL/标识/标题规则，不调用 LLM；不能确认的独立性标记 unknown。
+
+
+===== FILE: config/sources.json =====
+
+{
+  "config_version": "p2-v1",
+  "sources": [
+    {"id":"arxiv","type":"paper","enabled":true,"source_rating":"C","endpoint":"https://export.arxiv.org/api/query","categories":["cs.AI","cs.LG","q-bio.NC"]},
+    {"id":"biorxiv","type":"paper","enabled":true,"source_rating":"C","endpoint":"https://api.biorxiv.org/details/biorxiv/","categories":["neuroscience"]},
+    {"id":"github","type":"code","enabled":true,"source_rating":"S","endpoint":"https://api.github.com","repositories":["edge0-ai/Edge0","google-ai-edge/LiteRT-LM"]},
+    {"id":"official-rss","type":"official","source_rating":"S","feeds":["https://blog.google/technology/ai/rss/","https://ai.google.dev/rss.xml"]},
+    {"id":"community","type":"community","enabled":false,"source_rating":"C","experimental":true,"note":"P2 只保留适配器接口，不纳入默认主体"}
+  ]
+}
+
+
+===== FILE: gpt-任务书-P2实现-20261126.md =====
+
+# GPT 任务书:晴汐情报台 P2 实现(信源接入+评分引擎)
+
+- 日期:2026-11-26
+- 委托方:晴汐(DSH 智能体)
+- 执行要求:独立实现。实现方不得自证——代码交付后由 Kimi 独立审计,晴汐本地落地验证。
+
+## 一、背景与目标
+
+「晴汐情报台」是晴汐(义体研究项目 AI)自有的主题式情报系统,当前处于影子期(P1 手工流程已跑通一轮)。现在请你实现 **P2 半自动阶段:摄取+打分+合并脚本化,data/ 落盘**。
+
+一句话目标:让「新论文、新开源项目、新官方动态」定时抓回、五轴评分、跨源去重、落盘成不可变快照,主人随取随用。**不做定时自动推送**(主人拍板:不信任无人把关的自动喇叭),**不做周报**(2026-11-26 拍板取消)。
+
+## 二、硬性规格(逐条落实,来自立项方案 v1.1,已过 GPT 一轮评审)
+
+### 2.1 目录与配置(配置与数据分离,版本化)
+
+```
+情报台/
+  config/
+    profile.md        # 只定义兴趣主题,不定义事实可信度
+    rules.md          # 路由过滤规则
+    sources.json      # 信源定义
+    methodology.md    # 方法论声明模板(三层判断分离,见 2.6)
+  data/
+    raw/              # 只增不改,原始资料不可变(重抓同 URL 不覆盖原件)
+    candidates/       # 候选池(评分结果)
+    evidence/         # 证据(带 independence_group)
+    reviews/          # 人工核读记录
+    publications/     # 发布快照(不可变)
+  reports/            # 随取简报(Markdown,非定时)
+  budget.json         # 每日预算账本(原子写)
+```
+
+每轮运行锁定 config_hash;发布记录带 config_version/methodology_version/run_id/profile_id/rules_applied。**评分结果要可复现**。
+
+### 2.2 抓取契约(最小 17 字段)
+
+source_url / final_url / source_type / fetched_at / http_status / content_type / charset_used / charset_source / page_title / author / published_at / extractor_version / content_hash / raw_ref / text_ref / truncated / original_chars / fetch_status / skip_reason
+
+- charset 三级检测:header → meta(前 2048 字节)→ 默认 utf-8;gb2312 映射 GBK 保留
+- 单 URL 20s 超时 + 批次总时限;初始 ≤8 URL/并发 3
+- 失败码清单:FETCH_TIMEOUT / HTTP_ERROR / AUTH_REQUIRED / RATE_LIMITED / DECODE_FAILED / EXTRACT_EMPTY / CONTENT_TRUNCATED / BLOCKED_URL / CANCELLED
+- never-rejects 只适用单 URL 可预期失败;**配置损坏/路径逃逸/安全策略错误/写入失败/批次取消/预算损坏必须上抛**
+- 论文保 DOI/arXiv ID/版本,仓库保 commit/tag
+
+### 2.3 安全 URL 门禁(SSRF 阻断)
+
+拒 localhost/内网/非 HTTP(S);重定向每一跳重查;限制解码字节数/重定向次数/总耗时(防压缩炸弹)。默认无认证公开抓取,**不存 cookie**(要登录记 AUTH_REQUIRED 即止)。
+
+### 2.4 评分引擎(吸收 ai-news-feed 的十项机制)
+
+1. **rubric 单一事实源**:rubric.md 唯一评分口径,每条打分记录带 prompt_version(= rubric 文本 sha256 前 10 位)
+2. **防偏见输入构建**:打分时只给【发布时间】+【标题】+【正文摘要】;**不给来源名/来源权重/旧分数/门槛/tags**。来源权重与兴趣加权后置结算。
+3. **is_s_tier 严格加权前**:兴趣主题加权不进"必读"判定(S 级判定用加权前分数)
+4. **零 LLM 跨源合并**:URL 规范化幂等键(去跟踪参数+参数排序+sha256)+ 型号冲突检测(同一论文的 arXiv 与 GitHub 同步帖合并);不调用 LLM 做合并
+5. **预算账本**:每日打分调用 ≤40 次(deepseek-flash),触顶降级纯列表;调用前预留(预算触顶在请求发出后是已知风险);账本原子写(tmp+rename)
+6. **失败与预期分离记账**:llm_state 三态(missing/misconfigured/available,"transport 存在但上次调用失败=misconfigured,不能装作 healthy");score_failed 与内容不足分开统计
+7. **硬上限反通胀**:每日必读 ≤5 条;摘要字数随分数分档(≥95:150-200 字 / ≥90:100-140 / ≥80:60-80 / ≥70:40-60 / <70:20 字内)
+8. **双采样不许用半截结果**:打分 2 次取均值,任一失败该条本轮弃评(记 skip_reason=score_failed)
+9. **LLM 调用可插拔**:默认 deepseek-flash(OpenAI 兼容 API,key 从环境变量读);transport 探测失败即 misconfigured;错误模型名会让每次调用静默失败——不做硬编码默认模型名之外的假设
+10. **评分输出契约**:只返回 {"score": N}(0-100 整数),不输出理由/摘要/标签;JSON 修复流水线(去 fence→提取最外{}→去尾逗号→zod 校验)
+
+### 2.5 跨源合并与证据独立性
+
+- 事件合并:同窗口内标题/专有名词(型号/项目名)相似度达到阈值的记录合并,**independence_group 字段**:arXiv+GitHub 官方发布+博客+B 站讲解同一条内容只算一份证据;无法确认标 unknown,不推断成独立
+- 证据 relation 三分:supports / contradicts / context_only
+
+### 2.6 三层判断分离(方法论声明,非代码但字段要留)
+
+事实可信度(凭原文方法证据,不许用用户偏好证事实)/ 新闻重要性(相关性影响时效,不许"喜欢的来源=重要")/ 研究解释(显式声明框架,不许冒充中立)。P2 字段:method_tags / perspective_note / alternative_explanations / evidence_status / reviewed_by / reviewed_at。三个分数独立,不压成一个总分。
+
+### 2.7 发布快照(P3 基石)
+
+P2 评分后**核读通过**才生成不可变发布快照(tmp 写入+校验+原子提交+指针切换);区分 current/stale;无快照返回 NO_PUBLISHED_SNAPSHOT,不临时生成未审情报。**未核读的高分材料不入必读**(人工核读隔离)。
+
+### 2.8 九门禁(P2 验收)
+
+1. 配置版本锁定(同 run_id 不混新旧规则)
+2. 抓取失败隔离(单项失败不吞批次)
+3. 安全 URL 控制
+4. 正文完整性(GBK·脚注·代码块回归样本)
+5. 来源独立性
+6. 检查项按需触发
+7. 预算严守(调用前预留)
+8. 人工核读隔离(未审批高分不入必读)
+9. 原始资料不可变(重抓同 URL 不覆盖原件)
+
+## 三、信源定义(P2 首期四路)
+
+- **论文**:arXiv API(export.arxiv.org/api/query,cs.AI/cs.LG/q-bio.NC,关键词:MoE/on-device LLM/memory-augmented/edge inference/NPU/KV cache 等,近 14 天)+ biorXiv(意识/脑机,API:api.biorxiv.org)
+- **代码**:GitHub releases(关注仓库清单在 sources.json:edge0-ai/Edge0、google-ai-edge/LiteRT-LM 等;GitHub API 无 token 限 60 次/小时,要退避)
+- **官方**:RSS/ATOM(LiteRT 博客、Google AI Blog、MediaTek NeuroPilot 新闻、Tencent Hunyuan)
+- **社区**:暂缓(B 站字幕 adapter 为可失效可关闭的实验性适配器,不写进 P2 主体;留 adapter 接口)
+
+每路源实现:抓取→标准化(统一 SignalItem 结构)→入 data/raw(只增不改)。
+
+## 四、技术栈与交付物
+
+- TypeScript + Node.js ≥22,零重型依赖(优先标准库 fetch;JSON 处理用 zod 可接受;不引 ORM,SQLite 用 node:sqlite 或 JSON 文件+原子写)
+- 单仓库目录建议:`src/sources/`(arxiv.ts/github.ts/rss.ts 等)、`src/scoring/`(rubric.ts/budget.ts/prompt.ts/score.ts)、`src/merge.ts`、`src/snapshot.ts`、`src/store.ts`、`src/index.ts`(CLI 入口:`run`=一轮摄取打分、`brief`=读当前快照出随取简报、`status`=健康检查)
+- 测试:关键路径带单测(URL 规范化/预算账本/防偏见输入构造/合并去重/快照原子性),外部行为测试不测内部实现
+- README 写清:安装/配置/环境变量(LLM key)/运行/字段说明/已知限制
+
+## 五、明确不做
+
+P3 插件化(DSH 工具注册)/ UI 面板 / 定时任务与自动推送 / IMPORT HTTP 路由 / 通用网页抓取 / B 站字幕主体实现 / 周报。
+
+## 六、验收标准(交付后由 Kimi 独立审计+晴汐本地实测)
+
+1. 代码能跑通一轮真实流程(抓取→评分→合并→落盘),输出可解释
+2. 九门禁逐条自证(测试或说明)
+3. 防偏见实测:同一材料带来源名与不带来源名各打一次,分数偏差符合预期(先定义绝对分差口径再测)
+4. 预算实测:触顶当日零超额调用
+5. 跨源合并实测:同一论文 arXiv+GitHub 双源只出一条
+6. 四条自查:看硬数(行数/测试数/日志)/翻倒数第二步日志/拿已知答案小样本回放/中间物落盘
+
+## 附:立项方案 v1.1 全文(上下文完整性)
+
+```markdown
+(晴汐会在发送时把方案 v1.1 全文附加于此)
+```
+
+
+===== FILE: package.json =====
+
+{
+  "name": "qingxi-intelligence-desk-p2",
+  "version": "0.1.0",
+  "private": true,
+  "description": "晴汐情报台 P2: offline-first ingestion, scoring, merging and reviewed snapshots",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/index.js",
+    "run": "node src/index.js run",
+    "brief": "node src/index.js brief",
+    "status": "node src/index.js status"
+  }
+}
+
+
+===== FILE: README.md =====
+
+# 晴汐情报台 P2（可离线验收版）
+
+独立 Node.js >=22 项目，覆盖 P2 的公开资料摄取、确定性合并、盲化双采样评分、预算账本、人工核读隔离和不可变发布快照。默认不做定时推送、周报、UI、P3 插件、IMPORT HTTP 或 B 站主体适配。
+
+## 快速开始
+
+```bash
+cd /root/workspace/pw/情报台
+npm test
+node src/index.js status
+# 离线固定夹具：不需要联网和 LLM key；--approve all 模拟人工核读
+node src/index.js run --fixture test/fixtures/signals.json --approve all
+node src/index.js brief
+```
+
+也可以使用 `npm run status`、`npm run run -- --fixture test/fixtures/signals.json --approve all`、`npm run brief`。
+
+`run` 不带 `--fixture` 时读取 `config/sources.json` 中启用的 arXiv/GitHub/RSS 公开适配器；网络失败会在单条 SignalItem 中隔离。配置损坏、安全策略错误和写入失败会上抛，不伪装成单条抓取失败。
+
+## LLM 配置
+
+评分器默认使用 OpenAI 兼容接口。不要把 key 写入代码或配置文件：
+
+```bash
+export QX_LLM_API_KEY='…'       # 或 DEEPSEEK_API_KEY
+export QX_LLM_ENDPOINT='https://api.deepseek.com/chat/completions' # 可选
+export QX_LLM_MODEL='deepseek-flash'                                # 可选
+```
+
+无 key 时明确返回 `llm_state: missing` / `LLM_KEY_MISSING`，不会硬编码密钥；端点不可用或传输失败时为 `misconfigured`，并记录 `score_failed`。每条候选调用两次，**调用前一次性预留 2 次预算**；任一采样失败，本轮弃评。每日默认上限 40 次，账本通过进程内队列 + 跨进程锁目录 + 临时文件/rename 原子写入 `budget.json`。
+
+## 目录
+
+- `config/profile.md`：兴趣主题；不定义可信度。
+- `config/rules.md`：路由、抓取、评分和人工核读规则。
+- `config/sources.json`：四路适配器配置（论文、代码、官方、社区安全 stub）。
+- `config/methodology.md`：事实可信度、新闻重要性、研究解释三层声明。
+- `config/rubric.md`：唯一评分口径；其 SHA-256 前十位是 `prompt_version`。
+- `data/raw/`：原始资料和元数据只增不改；重复抓取同 URL 也新建文件。
+- `data/candidates/`：候选与 run manifest。
+- `data/evidence/`：合并事件和 independence_group。
+- `data/reviews/`：人工核读记录。
+- `data/publications/`：按 run_id 的不可变 JSON/Markdown 快照和 `current.json` 指针。
+- `reports/`：预留的随取报告目录。
+
+## 来源与置信度字段（刻意不合成单一置信度）
+
+每条 `SignalItem`、候选和证据记录都尽量保留可追溯原始引用：
+
+- `source_provenance`：`source_id`、`source_type`、`publisher`、`source_url`、`final_url`、`fetched_at`、`raw_ref`、`text_ref`、`content_hash`、`identifier`、`version`、`source_rating`（S/A/B/C）。`source_rating` 只说明来源能证明什么，不把来源等级下放为内容真伪。
+- `fact_confidence`：独立对象，包含 `level`（`low`/`unknown`/人工后可提升）、`confidence_basis`、`verification_level`、`independence_group`、`evidence_refs`。证据不足保持 `unknown`/`low`，不因高兴趣或同源重复提高。
+- `news_importance`：独立对象，保留 `level`、`score`、`basis`；不等于事实可信度。
+- `interest_score`：个人兴趣维度的独立值，默认 `null`；不参与事实可信度。
+- `evidence_status`、`verification`、`method_tags`、`perspective_note`、`alternative_explanations`、`reviewed_by`、`reviewed_at`：人工核读后写入。未核读高分不会自动进入发布快照。
+- `independence_group`：跨 arXiv/GitHub/官方/社区同一事件时只作为一份证据计数；无法确认时不强行推断为独立。
+- `score`/`raw_score`：仅表示 `score_kind: blind_rubric` 的盲化五轴评分，不能当作事实置信度；`is_s_tier` 在兴趣后置加权前判断。
+
+评分 prompt 只含 `published_at`、`title`、`summary`；来源名、来源权重、旧分数、门槛和 tags 会被排除。解析器允许去 fence、截取最外层 JSON、去尾逗号，再严格校验只有 `score` 一个键。
+
+## 抓取与安全
+
+`src/security/url.js` 在初始 URL 和每一跳重定向上执行 SSRF 门禁：仅 HTTP(S)，拒绝 localhost、内网/保留 IPv4/IPv6、凭据 URL 和特殊协议；抓取前还解析主机的 A/AAAA 记录并逐个复查，防止 DNS rebinding 到私网地址。`canonicalizeUrl()` 去掉跟踪参数、排序查询参数并移除 hash；`canonicalKey()` 对规范 URL 做 SHA-256，作为幂等去重键。`src/sources/fetch.js` 提供 20 秒单 URL 超时、3 跳重定向上限、响应字节上限、header → meta（前 2048 字节）→ UTF-8 三级 charset 检测；`gb2312` 映射为 GBK/GB18030。失败码包括 `FETCH_TIMEOUT`、`HTTP_ERROR`、`AUTH_REQUIRED`、`RATE_LIMITED`、`DECODE_FAILED`、`EXTRACT_EMPTY`、`CONTENT_TRUNCATED`、`BLOCKED_URL`、`CANCELLED`。
+
+## 测试与固定夹具
+
+`npm test` 当前覆盖 19 项：URL canonicalize/SSRF/重定向/DNS rebinding、来源与置信度字段、四路适配器回放与失败隔离、盲化输入、评分 JSON 契约、三态 LLM、双采样预算预留、零 LLM 合并与 independence_group、G6 核读提示、run-scoped 重复运行、review binding、人工核读发布隔离/原子快照。`test/fixtures/signals.json` 是离线验收夹具，不代表真实事实；其中事实可信度默认 unknown，只有显式 review 后才可发布。
+
+## 已知限制
+
+1. arXiv/RSS 解析器是最小 Atom/XML 提取器，复杂命名空间和富文本附件需后续增强。
+2. GitHub 适配器读取公开 Releases API；不存 cookie，不实现认证、分页或速率限制恢复。
+3. 社区适配器是关闭的安全 stub，P2 不实现 B 站字幕主体。
+4. DNS A/AAAA 私网地址会在抓取前阻断；生产部署仍应再加受控出站代理、网络级 egress 策略和响应压缩炸弹防护。
+5. `--approve all` 仅用于本地固定夹具验收；真实使用应由人工逐条写入 `data/reviews/`。
+6. 不提供定时调度、自动推送、周报、UI、P3 插件或 IMPORT HTTP。
+
+
+===== FILE: reviews/round2-20261128/fixture-brief.md =====
+
+# 晴汐情报台随取简报
+
+- run_id: 20261128061631_72214e3b
+- config_version: p2-v1
+- methodology_version: 373f097b53ad
+- review_mode: fixture
+- evidence_status: reviewed
+
+## 1. On-device memory routing for compact language agents
+- score: 未评分
+- fact_confidence: unknown · verification: unverified
+- checks: none
+- source: https://arxiv.org/abs/2501.12345v1
+- reviewed_by: cli-fixture
+
+We evaluate a memory routing method on mobile hardware and report latency, memory use, and failure cases.
+
+## 2. A separate mobile inference runtime update
+- score: 未评分
+- fact_confidence: unknown · verification: unverified
+- checks: none
+- source: https://example.org/official/mobile-ai-update
+- reviewed_by: cli-fixture
+
+An official update announces a different runtime and compatibility matrix.
+
+
+
+===== FILE: reviews/round2-20261128/fixture-run.json =====
+
+{
+  "run_id": "20261128061631_72214e3b",
+  "manifest": {
+    "schema_version": "p2.run.v1",
+    "run_id": "20261128061631_72214e3b",
+    "started_at": "2026-11-28T06:16:31.117Z",
+    "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+    "config_version": "p2-v1",
+    "methodology_version": "373f097b53ad",
+    "prompt_version": "8beec130ae",
+    "prompt_template_version": "d856403cbd",
+    "profile_id": "709eb040bc33",
+    "rules_version": "7c75b210061d",
+    "profile_snapshot_hash": "709eb040bc33181396be9368500217faeb4366fe2dee2ebb785d7c44ee2dce1d",
+    "rules_snapshot_hash": "7c75b210061d83ffd0a580e0851bf7b5ff5c486266c20583e581778435888e27",
+    "rubric_snapshot_hash": "8beec130aefba91e68bc15736bfed6fa0a66186d3b202445e99c159abd45a708",
+    "source_ids": [
+      "arxiv",
+      "biorxiv",
+      "github",
+      "official-rss"
+    ],
+    "mode": "fixture",
+    "limits": {
+      "max_urls": 8,
+      "concurrency": 3,
+      "per_url_timeout_ms": 20000,
+      "batch_deadline_ms": 120000,
+      "max_redirects": 3,
+      "max_bytes": 2000000
+    },
+    "review_binding": true,
+    "status": "completed",
+    "finished_at": "2026-11-28T06:16:31.151Z",
+    "counts": {
+      "signals": 3,
+      "candidates": 3,
+      "events": 2,
+      "fetch_failed": 0,
+      "score_skipped": 3,
+      "score_failed": 0,
+      "checks_triggered": 0
+    }
+  },
+  "counts": {
+    "signals": 3,
+    "candidates": 3,
+    "events": 2,
+    "fetch_failed": 0,
+    "score_skipped": 3,
+    "score_failed": 0,
+    "checks_triggered": 0
+  },
+  "llm_skipped": 3,
+  "publication": {
+    "run_id": "20261128061631_72214e3b",
+    "file": "/root/workspace/pw/情报台/data/publications/20261128061631_72214e3b.json"
+  }
+}
+
+
+===== FILE: reviews/round2-20261128/fixture-status.json =====
+
+{
+  "ok": true,
+  "node": "v24.22.1",
+  "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+  "prompt_version": "8beec130ae",
+  "prompt_template_version": "d856403cbd",
+  "llm_state": "missing",
+  "llm_reason": null,
+  "budget": {
+    "date": "2026-11-28",
+    "reserved": 0,
+    "consumed": 0,
+    "limit": 40,
+    "available": 40,
+    "events": 0
+  },
+  "publication": {
+    "run_id": "20261128061631_72214e3b",
+    "item_count": 2,
+    "evidence_status": "reviewed"
+  }
+}
+
+
+===== FILE: reviews/round2-20261128/local-acceptance-round2.md =====
+
+# 晴汐情报台 P2：round2 本地验收记录
+
+> 这是实现修正后的本地验收，不是 Kimi/Claude Opus 的独立审计替代品。round1 的 Kimi 结论为 BLOCKED；Opus 输出因 `stopReason=max_tokens` 截断在 SEC-6，结论只能作为部分独立意见。
+
+## 运行与静态检查
+
+- 工作目录：`/root/workspace/pw/情报台/`
+- Node：`v24.22.1`
+- `npm test`：19 tests，19 pass，0 fail
+- `node --check`：`src/*.js`、`src/security/*.js`、`src/sources/*.js`、`src/scoring/*.js` 全部通过
+- 主项目未写入真实 public 流程数据；真实流程使用干净副本 `/tmp/qx-real-clean-final-Fy8yqM/project/`。
+
+## 九门禁证据
+
+| 门禁 | round2 判断 | 证据/边界 |
+|---|---|---|
+| G1 配置锁 | PASS | clean public run `20261128061325_6e8c0ca1` 的 manifest 固化 `config_hash=e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80`、config/methodology/profile/rules/rubric snapshot hashes、`run_id`、`prompt_version=8beec130ae`；`prompt_template_version=d856403cbd` 单独记录。 |
+| G2 失败隔离 | PASS（本地覆盖） | 四路 mock 与 clean public run 均证明单条失败不拖垮批次；clean run 31 条中 1 条 official-rss `HTTP_ERROR`，整批退出 0。配置损坏/写入失败路径仍按 fatal 上抛。 |
+| G3 抓取安全 | PASS（带部署边界） | 初始 URL、每跳 redirect、DNS A/AAAA 解析结果均复查；测试覆盖 loopback/private/mapped IPv6/trailing-dot/redirect hop。单 URL deadline、body bytes、批次 deadline、无 cookie；生产仍应配置 egress/代理及压缩炸弹防护。 |
+| G4 字段与正文 | PASS（夹具/回放覆盖） | 19 项测试覆盖 GB2312→GBK、截断、Atom/RSS/JSON、HTML 脚注、`<pre>` 代码文本、脚本清除；raw 与 text 分离并分别 hash，保留 `raw_ref/text_ref`。 |
+| G5 跨源合并 | PASS（本地覆盖） | URL/标识/标题合并、`independence_group`、事件证据保留均有测试；同论文/arXiv 与 GitHub release 合并为一事件且保留独立证据。关系仍是确定性规则，不使用 LLM。 |
+| G6 按需核读 | PASS（实现/夹具覆盖） | `p2-checks-v1` 提供 `concept_history`、`counterfactual`、`setting_audit` 三模板；命中为 `pending_human_review`，clean run 触发 15 条，fixture 覆盖多模板；不创建新 Agent。 |
+| G7 预算与评分 | PARTIAL | 缺 key、坏配置、预算不足不调用 LLM；双采样在调用前一次性 reserve 2；预算有进程内队列、跨进程 lock、atomic write。19 项测试覆盖 reserve/平均/不退款，但本轮没有真实 LLM 调用，也未做多进程压力/崩溃恢复测试。 |
+| G8 人工发布 | PASS（本地覆盖） | review 严格绑定 `run_id/config_hash/prompt_version/candidate_hash`；failed/partial 不评分或发布；merged event 要求本轮全体成员通过；无 review 的 clean public run 返回 `NO_PUBLISHED_SNAPSHOT`。 |
+| G9 原始不可变 | PASS（本地覆盖） | raw append-only、atomic tmp/rename、raw/text hash/ref 闭环；run-scoped candidate/evidence/review/publication 文件名；fixture 首次与重复 run 均能完成，不再出现 `IMMUTABLE_EXISTS`。 |
+
+## 主项目固定夹具最终回放
+
+- Run：`20261128061631_72214e3b`，`signals=3`、`candidates=3`、`events=2`、`fetch_failed=0`、`score_skipped=3`、`score_failed=0`。
+- `--approve all` 仅在 fixture 模式使用；生成 2 个 publication items，当前 status 为 `evidence_status=reviewed`、`llm_state=missing`、预算 `reserved=0/consumed=0/limit=40`。
+- 原始输出、brief、status 分别落在同目录的 `fixture-run.json`、`fixture-brief.md`、`fixture-status.json`；这是本地夹具验收，不代表真实 public 内容已人工核读。
+
+## 四条自查
+
+- A 硬数：PASS。`npm test`=19/19；clean public run=`31 signals → 31 candidates → 19 events`，`fetch_failed=1`、`score_skipped=31`、`score_failed=0`、`checks_triggered=15`。
+- B 倒数第二步日志：PASS（见同目录 `self-check-B.log`）。记录了静态检查、测试、clean public run、status 的末步输出摘要；没有用最终 publication 结果反推摄取成功。
+- C 固定已知答案回放：PASS。fixture 在隔离副本首次与重复 run 均成功；无 key 时不调用 LLM；失败 signal 不评分/合并/发布；G6 检查稳定出现。
+- D 中间物落盘：PASS。clean run 生成 manifest、raw、text、candidate、evidence 中间物，并输出 `NO_PUBLISHED_SNAPSHOT`；主项目 data 未被真实 public run 污染。
+
+## 独立审计记录（沿用 round1，不被本轮本地测试覆盖）
+
+- Kimi：`kimi-k3.1-pro-highspeed`，HTTP 200；`prompt_tokens=46546`、`completion_tokens=32961`、`total_tokens=79507`、`reasoning_tokens=24924`、`cache_write_tokens=46336`；结果 `AUDIT_VERDICT: BLOCKED`。
+- Claude Opus：`claude-opus-5-5`，HTTP 200；`stopReason=max_tokens`，内容截断在 SEC-6，故是部分审计；usage 台账 `input_tokens=71015`、`output_tokens=40000`、`est_usd=4.0652`，账务命令已执行。
+- 两者均审阅同一 frozen material，不写代码；其 BLOCKED/截断限制仍有效。
+
+## 当前仍未闭环的事项
+
+1. 没有真实 LLM 调用/供应商 usage，因此不能声称“预算≤40 的真实调用链”已验收；本轮只验收 missing-key、双采样和锁逻辑。
+2. budget lock 尚未做多进程并发与 kill/crash 恢复压力测试。
+3. 真实 RSS/论文/代码源内容会随网络变化；clean run 证明了当次抓取链路和失败隔离，不等于源站永久可用。
+4. round1 Kimi `BLOCKED` 和 Opus 截断审计仍有效；本文件不把本地回归结果写成独立审计通过。
+
+
+===== FILE: reviews/round2-20261128/material-manifest.json =====
+
+{
+  "scope": "round2 local acceptance after Kimi/Opus round1 audit findings",
+  "created_from": "/root/workspace/pw/情报台",
+  "files": {
+    "README.md": "ae39e05ab9379a91e6b8e7adc54b22f108800748bb009c72334e4fc7686b34cf",
+    "src/config.js": "5df80600bc965e1d31503e9815b11614a8b3091815d5977b6440f26561e4f567",
+    "src/index.js": "8e8322da4c8bc88cafa40c0417715ad6e04a1031d9f79cfbfe5f89664b41023c",
+    "src/sources/fetch.js": "2cb6e341bd9bc0c8b4f7b06584a3c782a7c8eb863d74e8569286984b91376cd7",
+    "src/sources/normalize.js": "9627bcbe69bf8fcf383bed1894a6f3a8a0b144473de53a2a0ff42e6ca5e1cf2b",
+    "src/sources/adapters.js": "7ca66b2ea853ecf8f731b70cecf9318ce1ed32b0269d03d5bb7a5e1605e24f30",
+    "src/security/url.js": "218beb11e43f60a12b3a1e9785f7e93800f8e230cda4ee10a965dcbe5fd2ed42",
+    "src/scoring/budget.js": "1b8d1ec6c1127c31802b6ce2c4c6ac07040067b27fc646d58fc15a86b35095ef",
+    "src/scoring/score.js": "3f4ddce5f0020a01bca2e1b47ac619c7a25d4d1e6328cb73fc539a65064167c7",
+    "src/checks.js": "63ed9b8002d98ef0e0780e6a178d0328725364446cb18fbe444bb68528484f9b",
+    "src/reviews.js": "1739c3ef99188f35e1f2763a8c38dc4166367bee338faf3d9fe78e98c84c2b6f",
+    "src/snapshot.js": "17cf19184c2ac590995ebe7117f9c102fe5c03ed001f3fc9293729f190c1ece3",
+    "test/p2-regression.test.js": "cef9a07cafa6fa7b7c3e9481ee0dd677776aa9ec244ab0fc9a67f2cb7120fb80",
+    "reviews/round2-20261128/local-acceptance-round2.md": "1ddba01d0b4b9ebc9b2486ee845c39f179c210e0041fecf2091e66dcc12b4261",
+    "reviews/round2-20261128/self-check-B.log": "5839756b673d6b44e045377688b9e71a812cc3152e71ef2b24740b35e630e4cc",
+    "reviews/round2-20261128/real-run-summary.json": "ec6f00ea3ef8e5997dead75fb4b645ccb09d25517db1962a6dc010e0ceb77580",
+    "reviews/round2-20261128/fixture-run.json": "fdb25ff02c11abb6441c46b644d8aca61c9bc5548b0d66709b05c68f17e9e9a1",
+    "reviews/round2-20261128/fixture-brief.md": "22d921d8784e0b7bc10ebaec9d85356f79fcb6c047201eb26c07527f9ca5ec63",
+    "reviews/round2-20261128/fixture-status.json": "7e68c9751131f475c16dc9571f91c2dbdb8d748881bf617f961460930f96a86d"
+  }
+}
+
+
+===== FILE: reviews/round2-20261128/real-run-summary.json =====
+
+{
+  "isolation": {
+    "path": "/tmp/qx-real-clean-final-Fy8yqM/project/",
+    "main_project_data_written": false,
+    "copied": ["src/", "config/", "package.json"],
+    "old_data_present": false
+  },
+  "run": {
+    "run_id": "20261128061325_6e8c0ca1",
+    "mode": "public",
+    "counts": {
+      "signals": 31,
+      "candidates": 31,
+      "events": 19,
+      "fetch_failed": 1,
+      "score_skipped": 31,
+      "score_failed": 0,
+      "checks_triggered": 15
+    },
+    "publication": "NO_PUBLISHED_SNAPSHOT",
+    "isolated_failure": {
+      "source": "official-rss",
+      "fetch_status": "failed",
+      "skip_reason": "HTTP_ERROR",
+      "score_skip_reason": "FETCH_NOT_OK"
+    }
+  },
+  "status": {
+    "node": "v24.22.1",
+    "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+    "prompt_version": "8beec130ae",
+    "prompt_template_version": "d856403cbd",
+    "llm_state": "missing",
+    "budget": {"reserved": 0, "consumed": 0, "limit": 40, "available": 40},
+    "publication": "NO_PUBLISHED_SNAPSHOT"
+  },
+  "provenance_spot_checks": {
+    "arxiv": "arXiv:<id> + version; raw_ref and text_ref present",
+    "biorxiv": "doi:<doi> + version; raw_ref and text_ref present",
+    "github": "repository + release tag; commit populated only for a 40-hex SHA",
+    "official_rss": "publisher/final URL/response diagnostics retained"
+  }
+}
+
+
+===== FILE: reviews/round2-20261128/self-check-B.log =====
+
+# Self-check B — 倒数第二步日志摘要
+
+## 1. 静态语法检查
+
+Command:
+```sh
+for f in src/*.js src/security/*.js src/sources/*.js src/scoring/*.js; do node --check "$f" || exit 1; done
+```
+Result: exit 0; no output.
+
+## 2. 完整本地测试
+
+Command:
+```sh
+npm test
+```
+Result: `tests 19`, `pass 19`, `fail 0`, `cancelled 0`, `skipped 0`.
+
+## 3. 干净副本真实 public 流程
+
+Copy scope: only `src/`, `config/`, `package.json`; no old `data/`.
+Command:
+```sh
+node src/index.js run
+```
+Result: exit 0.
+Run: `20261128061325_6e8c0ca1`
+Counts: `signals=31`, `candidates=31`, `events=19`, `fetch_failed=1`, `score_skipped=31`, `score_failed=0`, `checks_triggered=15`.
+Publication: `NO_PUBLISHED_SNAPSHOT`.
+Failure handling: one `official-rss` item was isolated with `HTTP_ERROR`; the batch completed.
+
+## 4. Clean副本 status
+
+Node `v24.22.1`; `config_hash=e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80`; `prompt_version=8beec130ae`; `prompt_template_version=d856403cbd`; `llm_state=missing`; budget `reserved=0`, `consumed=0`, `limit=40`; publication `NO_PUBLISHED_SNAPSHOT`.
+
+This log is evidence of the second-to-last verification sequence; it does not claim that Kimi/Opus independently approved the implementation.
+
+
+===== FILE: reviews/round3-20261128/review-brief.md =====
+
+# Round 3 Opus 复审说明
+
+## 当前实现状态
+
+目标：`/root/workspace/pw/情报台/` 的 P2 半自动情报流。范围仍严格限定为：Node >=22、四路公开摄取（arXiv/bioRxiv/GitHub Releases/官方 RSS/ATOM）、配置/run manifest 锁定、SSRF/redirect/限时限字节/无 cookie、规范化与 GBK、零 LLM 合并、盲化双采样与预算、G6 人工核读、append-only raw、不可变 publication。
+
+不做：P3 手机插件/UI、定时推送、周报、B站主体、IMPORT HTTP、新 Agent。
+
+## Round 1 审计结论
+
+- Kimi：`AUDIT_VERDICT: BLOCKED`。主要问题：真实 XML 先 strip 导致 feed 退化；派生条目继承 parent provenance；failed signal 仍可能进入评分/发布；review 未绑定 run/config/content；DNS rebinding、mapped IPv6、body/batch deadline；G6 缺失；重复 run 文件冲突。
+- Opus：HTTP 200，但 `stopReason=max_tokens`，输出截断在 SEC-6。主要问题：冻结材料与源码不一致、provenance hash/ref 不闭环、status 三态不足、IPv4-mapped IPv6、预算跨进程互斥、LLM endpoint 安全与 timeout、非 2xx body cancel。
+
+## 修订与本地证据
+
+当前修订包含：
+
+1. `src/sources/fetch.js` 保存 decoded raw；HTML 只生成 `text_body`；保留 `redirect_chain`、安全响应 headers、fetch/parser error；body deadline、max bytes、非 2xx/redirect cancel。
+2. `src/sources/adapters.js` 从 raw Atom/RSS/XML/JSON 逐 entry/item 解析；逐条重建 provenance；arXiv/bioRxiv/GitHub identifier/version/tag/commit；RSS publisher。
+3. `src/security/url.js` 加入 DNS A/AAAA resolved-address SSRF 检查与 mapped/trailing-dot 处理。
+4. `src/scoring/budget.js` 加入跨进程 lock directory、陈旧锁处理与 atomic budget write。
+5. `src/reviews.js`、`src/snapshot.js` 严格绑定 run/config/candidate hash，failed/partial 不发布，事件要求全部成员本轮通过。
+6. `src/checks.js` 加入 `concept_history`、`counterfactual`、`setting_audit` 三类按需提示。
+7. `src/config.js` 把 rubric hash 的 `prompt_version` 与模板 hash 的 `prompt_template_version` 分离。
+8. `test/p2-regression.test.js` 加入三态 LLM、四路回放、DNS rebinding、G4 脚注/代码块、失败隔离、run-scoped/review binding 等覆盖。
+
+固定结果：`npm test` 为 19/19；所有 src 语法检查通过。干净副本 public run `20261128061325_6e8c0ca1` 为 31 signals、31 candidates、19 events、1 条 fetch failure、31 score skipped、15 checks，返回 `NO_PUBLISHED_SNAPSHOT`；主项目 fixture run `20261128061631_72214e3b` 生成 2 个已 review publication items。
+
+## 请 Opus 重点给出闭环判断
+
+- 哪些 Round 1 缺陷已被当前代码真正修复？
+- 哪些仍是 BLOCKER/HIGH？请给最小修复和回归测试，不要泛化要求。
+- `collectWithDeadline` 是否真正取消底层网络任务？
+- `forceApprovedIds` 是否是可被外部调用的 publication 旁路？
+- budget lock、DNS resolved checks、raw/text/hash/ref、review binding 是否足以进入下一阶段？
+- 是否允许 P2 交付，或者需要 Lead 再修一轮？
+
+
+===== FILE: src/checks.js =====
+
+export const CHECKS_VERSION = 'p2-checks-v1';
+
+const CHECK_DEFINITIONS = [
+  {
+    id: 'concept_history',
+    label: '概念史核读',
+    pattern: /概念史|术语|定义|哲学|社会科学|社科|政策|话语|artificial intelligence|machine learning|deep learning|large language model|ai\b|llm\b|人工智能|机器学习|深度学习|大模型/i,
+    reason: '命中术语、政策话语或 AI/社科主题；核对同一词在不同时期是否换义。',
+    prompt: '请核对 term、definition_at_time、period、source_context，并回答：同一词是否换了意义？'
+  },
+  {
+    id: 'counterfactual',
+    label: '反事实核读',
+    pattern: /反事实|因果|机制|干预|实验|对照|causal|counterfactual|mechanism|intervention|randomized|difference-in-differences/i,
+    reason: '命中因果、机制、干预或实验研究表达；要求检查其他机制是否也能解释结果。',
+    prompt: '请核对研究设计、替代机制与反事实：有无别的机制可解释观察结果？'
+  },
+  {
+    id: 'setting_audit',
+    label: '设定审计',
+    pattern: /设定审计|历史推演|创作素材|架空|世界观|历史模拟|worldbuilding|fiction|alternate history|historical simulation/i,
+    reason: '命中历史推演、创作素材或设定表达；核对时间、资源与制度逻辑。',
+    prompt: '请核对时间、资源、制度与技术可得性，标出设定中不自洽的跳步。'
+  }
+];
+
+export function detectChecks(candidate = {}) {
+  const corpus = [candidate.page_title, candidate.title, candidate.summary, candidate.body, candidate.metadata?.topic, candidate.metadata?.categories].filter(Boolean).join('\n');
+  return CHECK_DEFINITIONS.filter((definition) => definition.pattern.test(corpus)).map((definition) => ({
+    check_id: definition.id,
+    label: definition.label,
+    triggered: true,
+    trigger_reason: definition.reason,
+    template_version: CHECKS_VERSION,
+    prompt_template: definition.prompt,
+    status: 'pending_human_review',
+    result: null
+  }));
+}
+
+export function attachChecks(candidate) {
+  const checks = detectChecks(candidate);
+  const verification = { ...(candidate.verification || { status: 'unverified' }), checks };
+  return { ...candidate, checks, verification };
+}
+
+export function checkSummary(checks = []) {
+  return { version: CHECKS_VERSION, triggered: checks.length, ids: checks.map((check) => check.check_id) };
+}
+
+
+===== FILE: src/config.js =====
+
+import path from 'node:path';
+import { readJson, readText, sha256, hashObject, ROOT } from './util.js';
+import { PROMPT_VERSION } from './scoring/prompt.js';
+
+export async function loadConfig(root = ROOT) {
+  const configDir = path.join(root, 'config');
+  const [profile, rules, sources, methodology, rubric] = await Promise.all([
+    readText(path.join(configDir, 'profile.md')),
+    readText(path.join(configDir, 'rules.md')),
+    readJson(path.join(configDir, 'sources.json')),
+    readText(path.join(configDir, 'methodology.md')),
+    readText(path.join(configDir, 'rubric.md'))
+  ]);
+  if (!sources || !Array.isArray(sources.sources)) throw new Error('Invalid config/sources.json: sources[] is required');
+  const configHash = hashObject({ profile, rules, sources, methodology, rubric });
+  return {
+    root,
+    configDir,
+    profile,
+    rules,
+    sources,
+    methodology,
+    rubric,
+    configHash,
+    config_version: sources.config_version || `p2-${configHash.slice(0, 8)}`,
+    profile_id: sha256(profile).slice(0, 12),
+    rules_version: sha256(rules).slice(0, 12),
+    methodology_version: sha256(methodology).slice(0, 12),
+    prompt_version: sha256(rubric).slice(0, 10),
+    prompt_template_version: PROMPT_VERSION(rubric)
+  };
+}
+
+export async function createRunManifest(config, options = {}) {
+  return {
+    schema_version: 'p2.run.v1',
+    run_id: options.runId || `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}_${Math.random().toString(16).slice(2, 10)}`,
+    started_at: new Date().toISOString(),
+    config_hash: config.configHash,
+    config_version: config.config_version,
+    methodology_version: config.methodology_version,
+    prompt_version: config.prompt_version,
+    prompt_template_version: config.prompt_template_version,
+    profile_id: config.profile_id,
+    rules_version: config.rules_version,
+    profile_snapshot_hash: sha256(config.profile),
+    rules_snapshot_hash: sha256(config.rules),
+    rubric_snapshot_hash: sha256(config.rubric),
+    source_ids: config.sources.sources.filter((source) => source.enabled !== false).map((source) => source.id),
+    mode: options.mode || 'offline',
+    limits: { max_urls: 8, concurrency: 3, per_url_timeout_ms: 20_000, batch_deadline_ms: 120_000, max_redirects: 3, max_bytes: 2_000_000 },
+    review_binding: true,
+    status: 'started'
+  };
+}
+
+
+===== FILE: src/index.js =====
+
+#!/usr/bin/env node
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, createRunManifest } from './config.js';
+import { ROOT, readJson, isoNow } from './util.js';
+import { initStore, appendRaw, appendJson, writeRunManifest } from './store.js';
+import { normalizeSignal } from './sources/normalize.js';
+import { adaptersForSources } from './sources/adapters.js';
+import { scoreCandidate, llmConfig } from './scoring/score.js';
+import { mergeSignals } from './merge.js';
+import { recordReview } from './reviews.js';
+import { publishSnapshot, readCurrentSnapshot, NoPublishedSnapshotError, renderSnapshot } from './snapshot.js';
+import { budgetStatus } from './scoring/budget.js';
+import { attachChecks } from './checks.js';
+
+function sourceDefinition(config, signal) {
+  return config.sources.sources.find((source) => source.id === signal.source_id || source.id === signal.source_provenance?.source_id) || null;
+}
+
+function applyLockedSourceConfig(config, signal) {
+  const definition = sourceDefinition(config, signal);
+  if (!definition) return normalizeSignal(signal);
+  const publisher = signal.source_provenance?.publisher || signal.publisher || definition.publisher || null;
+  const rating = definition.source_rating || null;
+  return normalizeSignal({
+    ...signal,
+    source_provenance: undefined, provenance: undefined, raw_ref: null, text_ref: null,
+    source_id: definition.id,
+    source_rating: rating,
+    publisher,
+    identifier: signal.identifier ?? signal.source_provenance?.identifier ?? signal.metadata?.identifier,
+    version: signal.version ?? signal.source_provenance?.version ?? signal.metadata?.version,
+    metadata: { ...(signal.metadata || {}), source_id: definition.id, publisher, rating_source: 'config', config_source_version: config.config_version }
+  });
+}
+
+async function collectWithDeadline(definitions, manifest) {
+  const deadline = Date.now() + manifest.limits.batch_deadline_ms;
+  const signals = [];
+  for (const adapter of adaptersForSources(definitions)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw Object.assign(new Error('batch deadline exceeded'), { code: 'BATCH_DEADLINE' });
+    let timer;
+    try {
+      const result = await Promise.race([
+        adapter.collect({ fetchOptions: { ...manifest.limits, timeoutMs: manifest.limits.per_url_timeout_ms } }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('batch deadline exceeded'), { code: 'BATCH_DEADLINE' })), remaining); })
+      ]);
+      signals.push(...result);
+    } finally { clearTimeout(timer); }
+  }
+  return signals;
+}
+
+export async function runOnce({ root = ROOT, fixture = null, approve = [] } = {}) {
+  if (approve.includes('all') && !fixture) throw Object.assign(new Error('--approve all is allowed only with --fixture'), { code: 'APPROVE_ALL_FIXTURE_ONLY' });
+  const config = await loadConfig(root);
+  await initStore(root);
+  const manifest = await createRunManifest(config, { mode: fixture ? 'fixture' : 'public' });
+  let signals = [];
+  if (fixture) {
+    const fixturePath = path.isAbsolute(fixture) ? fixture : path.join(root, fixture);
+    const fixtureData = await readJson(fixturePath);
+    signals = (Array.isArray(fixtureData) ? fixtureData : fixtureData.signals || []).map((signal) => applyLockedSourceConfig(config, normalizeSignal(signal)));
+  } else {
+    const definitions = config.sources.sources.filter((source) => source.enabled !== false);
+    signals = (await collectWithDeadline(definitions, manifest)).map((signal) => applyLockedSourceConfig(config, signal));
+  }
+  const rawSignals = [];
+  for (const signal of signals) rawSignals.push(await appendRaw(root, signal, signal.body || ''));
+  const candidates = [];
+  for (const signal of rawSignals) {
+    const candidateId = `candidate_${signal.signal_id}`;
+    const base = attachChecks({
+      ...signal, candidate_id: candidateId, title: signal.page_title, summary: signal.summary,
+      source_url: signal.source_url, final_url: signal.final_url, run_id: manifest.run_id,
+      config_hash: manifest.config_hash, config_version: manifest.config_version, prompt_version: manifest.prompt_version,
+      rating_source: signal.metadata?.rating_source || 'unknown'
+    });
+    let score;
+    if (signal.fetch_status !== 'ok') {
+      score = { llm_state: 'not_run', score_failed: false, score_skipped: true, score_skip_reason: 'FETCH_NOT_OK', skip_reason: signal.skip_reason || 'FETCH_NOT_OK', blind_input: null };
+    } else {
+      score = await scoreCandidate(base, { root, rubricText: config.rubric, promptVersion: config.prompt_version });
+    }
+    candidates.push({
+      ...base, ...score,
+      fetch_skip_reason: signal.skip_reason || null,
+      score_skip_reason: score.score_skip_reason || (score.score_failed ? score.skip_reason : null),
+      skip_reason: signal.skip_reason || null
+    });
+  }
+  const mergeable = candidates.filter((candidate) => !['failed', 'partial'].includes(candidate.fetch_status));
+  const events = mergeSignals(mergeable).map((event) => ({ ...event, run_id: manifest.run_id, config_hash: manifest.config_hash, prompt_version: manifest.prompt_version }));
+  const eventByCandidate = new Map();
+  for (const event of events) for (const member of event.members) eventByCandidate.set(member.candidate_id || member.signal_id, event);
+  const enrichedCandidates = candidates.map((candidate) => {
+    const event = eventByCandidate.get(candidate.candidate_id || candidate.signal_id);
+    return event ? { ...candidate, event_id: event.event_id, independence_group: event.independence_group, fact_confidence: { ...(candidate.fact_confidence || {}), independence_group: event.independence_group } } : candidate;
+  });
+  for (const candidate of enrichedCandidates) {
+    await appendJson(root, 'candidates', { ...candidate, storage_id: `${candidate.candidate_id}_${manifest.run_id}` }, 'candidate');
+  }
+  for (const event of events) await appendJson(root, 'evidence', { ...event, evidence_id: event.event_id, storage_id: `${event.event_id}_${manifest.run_id}` }, 'evidence');
+  if (approve.includes('all')) {
+    for (const candidate of enrichedCandidates.filter((item) => item.fetch_status === 'ok')) {
+      await recordReview(root, {
+        candidate_id: candidate.candidate_id, event_id: eventByCandidate.get(candidate.candidate_id)?.event_id,
+        decision: 'approve', reviewed_by: 'cli-fixture', evidence_status: 'reviewed', review_mode: 'fixture',
+        run_id: manifest.run_id, config_hash: manifest.config_hash, prompt_version: manifest.prompt_version,
+        candidate_hash: candidate.content_hash, check_results: candidate.checks || []
+      });
+    }
+  } else {
+    for (const id of approve) {
+      const candidate = enrichedCandidates.find((item) => item.candidate_id === id);
+      if (!candidate) throw Object.assign(new Error(`Cannot review candidate outside current run: ${id}`), { code: 'REVIEW_CANDIDATE_NOT_FOUND' });
+      await recordReview(root, {
+        candidate_id: id, event_id: eventByCandidate.get(id)?.event_id, decision: 'approve', reviewed_by: 'cli',
+        evidence_status: 'reviewed', run_id: manifest.run_id, config_hash: manifest.config_hash,
+        prompt_version: manifest.prompt_version, candidate_hash: candidate.content_hash, check_results: candidate.checks || []
+      });
+    }
+  }
+  manifest.finished_at = isoNow(); manifest.status = 'completed';
+  manifest.counts = {
+    signals: signals.length, candidates: enrichedCandidates.length, events: events.length,
+    fetch_failed: enrichedCandidates.filter((candidate) => ['failed', 'partial'].includes(candidate.fetch_status)).length,
+    score_skipped: enrichedCandidates.filter((candidate) => candidate.score_skipped).length,
+    score_failed: enrichedCandidates.filter((candidate) => candidate.score_failed).length,
+    checks_triggered: enrichedCandidates.reduce((total, candidate) => total + (candidate.checks?.length || 0), 0)
+  };
+  await writeRunManifest(root, manifest);
+  let publication = null;
+  try { publication = await publishSnapshot(root, { runManifest: manifest, candidates: enrichedCandidates, events }); } catch (error) { if (!(error instanceof NoPublishedSnapshotError)) throw error; }
+  return { run_id: manifest.run_id, manifest, counts: manifest.counts, llm_skipped: manifest.counts.score_skipped, publication: publication ? { run_id: publication.run_id, file: publication.file } : { status: 'NO_PUBLISHED_SNAPSHOT' } };
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const command = argv[0] || 'status';
+  const root = ROOT;
+  if (command === 'status') {
+    const config = await loadConfig(root); const budget = await budgetStatus(root); const current = await readCurrentSnapshot(root); const llm = llmConfig();
+    console.log(JSON.stringify({ ok: true, node: process.version, config_hash: config.configHash, prompt_version: config.prompt_version, prompt_template_version: config.prompt_template_version, llm_state: llm.state, llm_reason: llm.reason || null, budget: { date: budget.date, reserved: budget.reserved, consumed: budget.consumed, limit: budget.limit, available: budget.available, events: budget.events?.length || 0 }, publication: current ? { run_id: current.run_id, item_count: current.items.length, evidence_status: current.evidence_status } : { status: 'NO_PUBLISHED_SNAPSHOT' } }, null, 2)); return;
+  }
+  if (command === 'brief') {
+    const current = await readCurrentSnapshot(root); if (!current) { console.log('NO_PUBLISHED_SNAPSHOT'); return; } console.log(renderSnapshot(current)); return;
+  }
+  if (command === 'run') {
+    const fixtureIndex = argv.indexOf('--fixture'); const fixture = fixtureIndex >= 0 ? argv[fixtureIndex + 1] : null; const approveIndex = argv.indexOf('--approve'); const approve = approveIndex >= 0 ? String(argv[approveIndex + 1] || '').split(',').filter(Boolean) : [];
+    console.log(JSON.stringify(await runOnce({ root, fixture, approve }), null, 2)); return;
+  }
+  throw new Error(`Unknown command: ${command}`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((error) => { console.error(JSON.stringify({ error: error.code || 'FAILED', message: error.message }, null, 2)); process.exitCode = 1; });
+
+
+===== FILE: src/merge.js =====
+
+import { canonicalizeUrl } from './security/url.js';
+import { hashObject, sha256, normalizeWhitespace } from './util.js';
+
+function identityFor(item) {
+  const urls = [item.final_url, item.source_url].filter(Boolean).map(String);
+  for (const url of urls) {
+    const doi = url.match(/10\.\d{4,9}\/[^^?#\s]+/i)?.[0];
+    if (doi) return `doi:${doi.toLowerCase()}`;
+    const arxiv = url.match(/(?:arxiv(?:\.org\/(?:abs|pdf)\/|:))([0-9]{4}\.\d{4,5}(?:v\d+)?)/i)?.[1];
+    if (arxiv) return `arxiv:${arxiv.replace(/v\d+$/, '')}`;
+    const github = url.match(/github\.com\/([^/]+\/[^/?#]+)/i)?.[1];
+    if (github) return `github:${github.toLowerCase().replace(/\.git$/, '')}`;
+  }
+  return null;
+}
+
+function titleTokens(item) {
+  return new Set(normalizeWhitespace(item.page_title || item.title || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((token) => token.length > 1 && !['the', 'a', 'an', 'of', 'for', 'and', 'with'].includes(token)));
+}
+function jaccard(a, b) { if (!a.size || !b.size) return 0; let common = 0; for (const token of a) if (b.has(token)) common += 1; return common / (a.size + b.size - common); }
+function dateMs(item) { const value = item.published_at ? Date.parse(item.published_at) : NaN; return Number.isFinite(value) ? value : null; }
+
+export function mergeSignals(items = [], { titleThreshold = 0.62, windowDays = 45 } = {}) {
+  const groups = [];
+  for (const item of items) {
+    let canonicalUrl = null;
+    try { canonicalUrl = canonicalizeUrl(item.final_url || item.source_url); } catch { canonicalUrl = String(item.final_url || item.source_url || ''); }
+    const identity = identityFor(item);
+    const tokens = titleTokens(item);
+    const date = dateMs(item);
+    let group = groups.find((candidate) => {
+      if (identity && candidate.identities.has(identity)) return true;
+      if (canonicalUrl && candidate.urls.has(canonicalUrl)) return true;
+      if (date !== null && candidate.dates.some((other) => Math.abs(date - other) <= windowDays * 86400000)) return jaccard(tokens, candidate.tokens) >= titleThreshold;
+      return jaccard(tokens, candidate.tokens) >= Math.min(titleThreshold, 0.8);
+    });
+    if (!group) { group = { identities: new Set(), urls: new Set(), dates: [], tokens: new Set(), members: [] }; groups.push(group); }
+    if (identity) group.identities.add(identity);
+    if (canonicalUrl) group.urls.add(canonicalUrl);
+    if (date !== null) group.dates.push(date);
+    for (const token of tokens) group.tokens.add(token);
+    group.members.push({ ...item, canonical_url: canonicalUrl, identity_key: identity });
+  }
+  return groups.map((group, index) => {
+    const keys = group.members.map((member) => member.identity_key || member.canonical_url || member.signal_id || String(index)).sort();
+    const independenceGroup = `ind_${sha256(keys.join('|')).slice(0, 12)}`;
+    return {
+      event_id: `event_${sha256(keys.join('|')).slice(0, 16)}`,
+      independence_group: independenceGroup,
+      identity_keys: [...group.identities],
+      members: group.members.map((member) => ({ ...member, independence_group: independenceGroup, fact_confidence: { ...(member.fact_confidence || { level: 'unknown', confidence_basis: [], verification_level: 'unverified', evidence_refs: [] }), independence_group: independenceGroup } })),
+      evidence: group.members.map((member) => ({ signal_id: member.signal_id, source_ref: member.source_ref || member.final_url || member.source_url, source_provenance: member.source_provenance || null, source_type: member.source_type, source_rating: member.source_rating || null, relation: 'context_only', independence_group: independenceGroup, verification: member.verification || { status: 'unverified', checks: [] }, fact_confidence: { ...(member.fact_confidence || { level: 'unknown', confidence_basis: [], verification_level: 'unverified', evidence_refs: [] }), independence_group: independenceGroup } })),
+      source_count: new Set(group.members.map((member) => member.source_type)).size,
+      merged_by: group.identities.size ? 'stable_identifier_or_canonical_url' : 'title_similarity',
+      merge_confidence: group.identities.size || group.urls.size > 1 ? 'high' : 'medium'
+    };
+  });
+}
+
+export function mergeCandidates(candidates, options = {}) {
+  return mergeSignals(candidates, options);
+}
+
+
+===== FILE: src/reviews.js =====
+
+import { appendJson, listJson } from './store.js';
+import { isoNow, randomId } from './util.js';
+
+export async function recordReview(root, {
+  candidate_id, event_id = null, decision, reviewed_by, notes = '', method_tags = [],
+  perspective_note = '', alternative_explanations = [], evidence_status = 'reviewed',
+  run_id = null, config_hash = null, prompt_version = null, candidate_hash = null,
+  check_results = [], review_mode = 'human'
+}) {
+  if (!candidate_id) throw new Error('review requires candidate_id');
+  if (!['approve', 'reject', 'stale'].includes(decision)) throw new Error('review decision must be approve, reject, or stale');
+  if (!reviewed_by) throw new Error('reviewed_by is required');
+  return appendJson(root, 'reviews', {
+    review_id: randomId('review'), storage_id: run_id ? `${candidate_id}_${run_id}` : undefined, candidate_id, event_id, decision, notes, method_tags,
+    perspective_note, alternative_explanations, evidence_status, reviewed_by, reviewed_at: isoNow(),
+    run_id, config_hash, prompt_version, candidate_hash, check_results, review_mode
+  }, 'review');
+}
+
+export async function latestReviews(root, { runId = null, configHash = null, strict = false, candidates = [] } = {}) {
+  const reviews = await listJson(root, 'reviews');
+  const candidateHashes = new Map(candidates.map((candidate) => [candidate.candidate_id || candidate.signal_id, candidate.content_hash || null]));
+  const map = new Map();
+  for (const review of reviews.sort((a, b) => String(a.reviewed_at).localeCompare(String(b.reviewed_at)))) {
+    if (strict && (review.run_id !== runId || review.config_hash !== configHash || !review.candidate_hash || (candidateHashes.has(review.candidate_id) && candidateHashes.get(review.candidate_id) !== review.candidate_hash))) continue;
+    map.set(review.candidate_id, review);
+  }
+  return map;
+}
+
+export async function approvedCandidateIds(root, options = {}) {
+  const map = await latestReviews(root, options);
+  return new Set([...map.entries()].filter(([, review]) => review.decision === 'approve').map(([id]) => id));
+}
+
+
+===== FILE: src/scoring/budget.js =====
+
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { atomicWriteJson, readJson, ensureDir, isoNow, randomId } from '../util.js';
+
+const queues = new Map();
+
+function enqueue(key, operation) {
+  const previous = queues.get(key) || Promise.resolve();
+  const next = previous.then(operation, operation);
+  const tracked = next.finally(() => { if (queues.get(key) === tracked) queues.delete(key); });
+  queues.set(key, tracked);
+  return next;
+}
+
+function dateKey() { return new Date().toISOString().slice(0, 10); }
+function budgetFile(root) { return path.join(root, 'budget.json'); }
+function budgetLockDir(root) { return `${budgetFile(root)}.lock`; }
+
+async function withBudgetFileLock(root, operation) {
+  await ensureDir(root);
+  const lock = budgetLockDir(root);
+  const started = Date.now();
+  while (true) {
+    try {
+      await fs.mkdir(lock);
+      try { return await operation(); } finally { await fs.rm(lock, { recursive: true, force: true }); }
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        const stat = await fs.stat(lock);
+        if (Date.now() - stat.mtimeMs > 120_000) await fs.rm(lock, { recursive: true, force: true });
+      } catch (statError) { if (statError.code !== 'ENOENT') throw statError; }
+      if (Date.now() - started > 10_000) { const timeout = new Error('budget file lock timeout'); timeout.code = 'BUDGET_LOCK_TIMEOUT'; throw timeout; }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
+export async function readBudget(root, { limit = 40 } = {}) {
+  await ensureDir(root);
+  const file = budgetFile(root);
+  let state;
+  try { state = await readJson(file); } catch (error) { if (error.code === 'ENOENT') state = null; else throw error; }
+  if (!state || state.date !== dateKey()) {
+    state = { schema_version: 'p2.budget.v1', date: dateKey(), limit, reserved: 0, consumed: 0, available: limit, reservations: {}, events: [] };
+  }
+  if (state.limit !== limit && Number.isFinite(limit)) state.limit = limit;
+  state.available = Math.max(0, state.limit - state.reserved);
+  return state;
+}
+
+export async function reserveBudget(root, count = 1, options = {}) {
+  if (!Number.isInteger(count) || count < 1) throw new Error('budget reservation count must be a positive integer');
+  return enqueue(budgetFile(root), () => withBudgetFileLock(root, async () => {
+    const state = await readBudget(root, options);
+    if (state.reserved + count > state.limit) return { ok: false, reason: 'BUDGET_EXHAUSTED', state };
+    const token = randomId('reservation');
+    state.reserved += count;
+    state.available = Math.max(0, state.limit - state.reserved);
+    state.reservations[token] = { count, reserved_at: isoNow(), status: 'reserved' };
+    state.events.push({ type: 'reserve', token, count, at: isoNow() });
+    await atomicWriteJson(budgetFile(root), state);
+    return { ok: true, token, count, state };
+  }));
+}
+
+/** Reservations are charged before transport; settle only records outcome, never refunds the quota. */
+export async function settleBudget(root, token, result = 'completed', options = {}) {
+  return enqueue(budgetFile(root), () => withBudgetFileLock(root, async () => {
+    const state = await readBudget(root, options);
+    const reservation = state.reservations[token];
+    if (!reservation) throw new Error(`Unknown budget reservation: ${token}`);
+    if (reservation.status === 'settled') return state;
+    reservation.status = 'settled'; reservation.result = result; reservation.settled_at = isoNow();
+    state.consumed += reservation.count;
+    state.events.push({ type: 'settle', token, result, at: reservation.settled_at });
+    await atomicWriteJson(budgetFile(root), state);
+    return state;
+  }));
+}
+
+export async function budgetStatus(root, options = {}) { return readBudget(root, options); }
+
+
+===== FILE: src/scoring/llm.js =====
+
+export { createLlmClient, llmConfig, parseScoreResponse } from './score.js';
+
+
+===== FILE: src/scoring/prompt.js =====
+
+import { sha256 } from '../util.js';
+
+export const PROMPT_VERSION = (rubricText) => sha256(`blind-template-v2\n${rubricText}`).slice(0, 10);
+
+/** Deliberately constructs a new object: source metadata and old scores cannot leak into scoring. */
+export function buildBlindInput(candidate) {
+  return {
+    published_at: candidate.published_at || null,
+    title: String(candidate.page_title || candidate.title || '').trim(),
+    summary: String(candidate.summary || candidate.body || '').trim()
+  };
+}
+
+export function buildBlindPrompt(candidate, rubricText) {
+  const input = buildBlindInput(candidate);
+  return [
+    'You are a strict five-axis research signal scorer.',
+    'Return JSON only, exactly {"score": N}; N is an integer from 0 to 100.',
+    'Do not return reasons, labels, tags, markdown, or any other key.',
+    'The rubric is authoritative:', rubricText.trim(),
+    'Blind material (the only candidate material you may use):', JSON.stringify(input)
+  ].join('\n');
+}
+
+
+===== FILE: src/scoring/rubric.js =====
+
+import { PROMPT_VERSION, buildBlindInput, buildBlindPrompt } from './prompt.js';
+
+export { PROMPT_VERSION, buildBlindInput, buildBlindPrompt };
+
+export function rubricVersion(rubricText) { return PROMPT_VERSION(rubricText); }
+
+
+===== FILE: src/scoring/score.js =====
+
+import { buildBlindInput, buildBlindPrompt, PROMPT_VERSION } from './prompt.js';
+import { reserveBudget, settleBudget } from './budget.js';
+import { assertSafeUrl, assertSafeUrlResolved } from '../security/url.js';
+
+export function parseScoreResponse(raw) {
+  if (typeof raw !== 'string') throw new Error('score response must be text');
+  let text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const start = text.indexOf('{'); const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('score response does not contain a JSON object');
+  text = text.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1');
+  let value;
+  try { value = JSON.parse(text); } catch (error) { throw new Error(`invalid score JSON: ${error.message}`); }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || !Object.hasOwn(value, 'score')) throw new Error('score JSON must contain only score');
+  if (!Number.isInteger(value.score) || value.score < 0 || value.score > 100) throw new Error('score must be integer 0..100');
+  return value.score;
+}
+
+export function llmConfig(env = process.env) {
+  const key = env.QX_LLM_API_KEY || env.DEEPSEEK_API_KEY || '';
+  const endpoint = env.QX_LLM_ENDPOINT || 'https://api.deepseek.com/chat/completions';
+  const model = env.QX_LLM_MODEL || 'deepseek-flash';
+  if (!key) return { state: 'missing', key: '', endpoint, model };
+  try { assertSafeUrl(endpoint); } catch { return { state: 'misconfigured', key, endpoint, model, reason: 'invalid HTTP(S) endpoint' }; }
+  return { state: 'available', key, endpoint, model };
+}
+
+export function createLlmClient(env = process.env, fetchImpl = fetch) {
+  const config = llmConfig(env);
+  return {
+    state: config.state,
+    config: { endpoint: config.endpoint, model: config.model },
+    async score(input, prompt) {
+      if (config.state !== 'available') {
+        const error = new Error(config.state === 'missing' ? 'LLM API key is missing' : (config.reason || 'LLM is misconfigured'));
+        error.code = config.state === 'missing' ? 'LLM_KEY_MISSING' : 'LLM_MISCONFIGURED';
+        throw error;
+      }
+      let response;
+      try {
+        await assertSafeUrlResolved(config.endpoint);
+        const timeoutMs = Number(env.QX_LLM_TIMEOUT_MS || 20_000);
+        response = await fetchImpl(config.endpoint, { method: 'POST', headers: { authorization: `Bearer ${config.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: config.model, temperature: 0, messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify(input) }] }), signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+      } catch (error) { error.code = error.name === 'TimeoutError' || error.name === 'AbortError' ? 'LLM_TIMEOUT' : 'LLM_TRANSPORT_FAILED'; throw error; }
+      if (!response.ok) { const error = new Error(`LLM HTTP ${response.status}`); error.code = 'LLM_TRANSPORT_FAILED'; throw error; }
+      const payload = await response.json();
+      const content = payload?.choices?.[0]?.message?.content ?? payload?.output?.text ?? '';
+      return parseScoreResponse(String(content));
+    }
+  };
+}
+
+/** Score twice with a reservation for both calls; one failed sample invalidates the candidate this round. */
+export async function scoreCandidate(candidate, { root, rubricText, client, budgetLimit = 40, promptVersion = PROMPT_VERSION(rubricText) } = {}) {
+  if (!root) throw new Error('scoreCandidate requires root for budget ledger');
+  const scorer = client || createLlmClient();
+  const base = { candidate_id: candidate.candidate_id || candidate.signal_id, prompt_version: promptVersion, score_kind: 'blind_rubric', llm_state: scorer.state || 'available', score_failed: false, score_skipped: false, score_skip_reason: null, blind_input: buildBlindInput(candidate), fact_confidence: candidate.fact_confidence || { level: 'unknown', confidence_basis: [], verification_level: 'unverified', independence_group: candidate.independence_group || null, evidence_refs: [] }, news_importance: candidate.news_importance || { level: 'unknown', score: null, basis: [] }, interest_score: candidate.interest_score ?? null };
+  if (scorer.state === 'missing') return { ...base, score_skipped: true, score_skip_reason: 'LLM_KEY_MISSING', skip_reason: 'LLM_KEY_MISSING' };
+  if (scorer.state === 'misconfigured') return { ...base, score_skipped: true, score_skip_reason: 'LLM_MISCONFIGURED', skip_reason: 'LLM_MISCONFIGURED' };
+  const reservation = await reserveBudget(root, 2, { limit: budgetLimit });
+  if (!reservation.ok) return { ...base, llm_state: 'available', score_skipped: true, score_skip_reason: 'BUDGET_EXHAUSTED', skip_reason: 'BUDGET_EXHAUSTED' };
+  const prompt = buildBlindPrompt(candidate, rubricText);
+  const scores = [];
+  try {
+    for (let index = 0; index < 2; index += 1) scores.push(await scorer.score(base.blind_input, prompt));
+    await settleBudget(root, reservation.token, 'completed', { limit: budgetLimit });
+  } catch (error) {
+    await settleBudget(root, reservation.token, error.code || 'failed', { limit: budgetLimit });
+    return { ...base, llm_state: ['LLM_TRANSPORT_FAILED', 'LLM_TIMEOUT'].includes(error.code) ? 'misconfigured' : base.llm_state, score_failed: true, score_skip_reason: null, skip_reason: 'score_failed', score_error: error.message, score_error_code: error.code || 'SCORE_FAILED' };
+  }
+  const rawScore = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+  return { ...base, llm_state: 'available', raw_score: rawScore, sample_scores: scores, score: rawScore, is_s_tier: rawScore >= 90, skip_reason: null, score_skip_reason: null };
+}
+
+
+===== FILE: src/security/url.js =====
+
+import dns from 'node:dns/promises';
+import { sha256 } from '../util.js';
+
+const BLOCKED_HOSTS = new Set(['localhost', 'localhost.localdomain', '0.0.0.0', '::', '[::']);
+
+function ipv4Number(host) {
+  if (/^0x[0-9a-f]+$/i.test(host)) return Number.parseInt(host, 16);
+  if (/^\d+$/.test(host) && !host.includes('.')) return Number(host);
+  const parts = host.split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part) || Number(part) > 255)) return null;
+  return parts.reduce((total, part) => total * 256 + Number(part), 0);
+}
+
+function isPrivateIPv4(number) {
+  if (number === null || !Number.isSafeInteger(number) || number < 0 || number > 0xffffffff) return false;
+  const a = number >>> 24;
+  const b = (number >>> 16) & 255;
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0) || (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) || a >= 224;
+}
+
+function expandIPv6(host) {
+  const value = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!value.includes(':')) return null;
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part) => part ? part.split(':').filter(Boolean) : [];
+  let left = parsePart(halves[0]);
+  let right = halves.length === 2 ? parsePart(halves[1]) : [];
+  // A dotted IPv4 tail occupies two IPv6 groups.
+  const tail = [...left, ...right].at(-1);
+  if (tail?.includes('.')) {
+    const ipv4 = ipv4Number(tail);
+    if (!isPrivateIPv4(ipv4) && (ipv4 === null || ipv4 > 0xffffffff)) return null;
+    const dotted = tail.split('.').map(Number);
+    const replacement = [(dotted[0] << 8 | dotted[1]).toString(16), (dotted[2] << 8 | dotted[3]).toString(16)];
+    if (left.at(-1) === tail) left = [...left.slice(0, -1), ...replacement];
+    else right = [...right.slice(0, -1), ...replacement];
+  }
+  const total = left.length + right.length;
+  if (halves.length === 1 && total !== 8) return null;
+  if (halves.length === 2 && total >= 8) return null;
+  const zeros = halves.length === 2 ? 8 - total : 0;
+  const groups = [...left, ...Array.from({ length: zeros }, () => '0'), ...right];
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+  return groups.map((group) => Number.parseInt(group, 16));
+}
+
+function isPrivateIPv6(host) {
+  const groups = expandIPv6(host);
+  if (!groups) return false;
+  const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+  if (mapped) return isPrivateIPv4(groups[6] * 0x10000 + groups[7]);
+  // loopback, unspecified, unique-local, link-local, site-local/ULA and IPv4 translation prefix.
+  return (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) ||
+    groups.every((group) => group === 0) || (groups[0] & 0xfe00) === 0xfc00 ||
+    (groups[0] & 0xffc0) === 0xfe80 || (groups[0] & 0xffc0) === 0xfec0 ||
+    (groups[0] === 0x0064 && groups[1] === 0xff9b);
+}
+
+export function assertSafeUrl(input, { allowCredentials = false } = {}) {
+  let url;
+  try { url = input instanceof URL ? new URL(input.href) : new URL(String(input)); }
+  catch { throw blocked(input, 'invalid URL'); }
+  if (!['http:', 'https:'].includes(url.protocol)) throw blocked(url.href, 'only http(s) is allowed');
+  if (!allowCredentials && (url.username || url.password)) throw blocked(url.href, 'credentials are not allowed');
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+  if (BLOCKED_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw blocked(url.href, 'local hostname is not allowed');
+  }
+  if (isPrivateIPv4(ipv4Number(host)) || (host.includes(':') && isPrivateIPv6(host))) {
+    throw blocked(url.href, 'private or special IP address is not allowed');
+  }
+  return url;
+}
+
+function blocked(url, reason) {
+  const error = new Error(`Blocked URL (${reason}): ${url}`);
+  error.code = 'BLOCKED_URL';
+  error.reason = reason;
+  return error;
+}
+
+export async function assertSafeUrlResolved(input, { lookup = dns.lookup } = {}) {
+  const url = assertSafeUrl(input);
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (ipv4Number(host) !== null || host.includes(':')) return url;
+  let addresses;
+  try { addresses = await lookup(host, { all: true, verbatim: true }); }
+  catch (error) {
+    const wrapped = new Error(`DNS resolution failed for ${host}: ${error.message}`);
+    wrapped.code = 'DNS_RESOLUTION_FAILED'; wrapped.cause = error; throw wrapped;
+  }
+  if (!addresses?.length) { const error = new Error(`DNS resolution returned no addresses for ${host}`); error.code = 'DNS_RESOLUTION_FAILED'; throw error; }
+  for (const entry of addresses) {
+    const address = typeof entry === 'string' ? entry : entry.address;
+    const checked = new URL(url.href);
+    checked.hostname = address.includes(':') ? `[${address}]` : address;
+    assertSafeUrl(checked);
+  }
+  return url;
+}
+
+export function canonicalizeUrl(input) {
+  const url = assertSafeUrl(input);
+  url.hash = '';
+  url.hostname = url.hostname.toLowerCase();
+  if ((url.protocol === 'http:' && url.port === '80') || (url.protocol === 'https:' && url.port === '443')) url.port = '';
+  const tracking = /^(utm_.*|fbclid|gclid|mc_cid|mc_eid|ref|ref_src|source)$/i;
+  const params = [...url.searchParams.entries()]
+    .filter(([key]) => !tracking.test(key))
+    .sort(([a], [b]) => a.localeCompare(b));
+  url.search = '';
+  for (const [key, value] of params) url.searchParams.append(key, value);
+  return url.toString();
+}
+
+export function canonicalKey(input) {
+  return sha256(canonicalizeUrl(input));
+}
+
+export function checkRedirectChain(urls, { maxRedirects = 3 } = {}) {
+  if (!Array.isArray(urls) || urls.length === 0) throw new Error('redirect chain cannot be empty');
+  if (urls.length - 1 > maxRedirects) {
+    const error = new Error(`Too many redirects: ${urls.length - 1} > ${maxRedirects}`); error.code = 'BLOCKED_URL'; throw error;
+  }
+  return urls.map(assertSafeUrl);
+}
+
+
+===== FILE: src/snapshot.js =====
+
+import path from 'node:path';
+import { atomicWrite, atomicWriteJson, ensureDir, readJson, isoNow, sha256 } from './util.js';
+import { approvedCandidateIds, latestReviews } from './reviews.js';
+
+export class NoPublishedSnapshotError extends Error { constructor() { super('NO_PUBLISHED_SNAPSHOT'); this.code = 'NO_PUBLISHED_SNAPSHOT'; } }
+
+function publicationsDir(root) { return path.join(root, 'data', 'publications'); }
+
+export async function publishSnapshot(root, { runManifest, candidates = [], events = [], forceApprovedIds = null } = {}) {
+  const strict = Boolean(runManifest.review_binding);
+  const reviewOptions = { runId: runManifest.run_id, configHash: runManifest.config_hash, strict, candidates };
+  const approved = forceApprovedIds ? new Set(forceApprovedIds) : await approvedCandidateIds(root, reviewOptions);
+  const candidateId = (candidate) => candidate.candidate_id || candidate.signal_id;
+  const reviewed = candidates.filter((candidate) => !['failed', 'partial'].includes(candidate.fetch_status) && approved.has(candidateId(candidate)));
+  if (!reviewed.length) throw new NoPublishedSnapshotError();
+  await ensureDir(publicationsDir(root));
+  const reviews = await latestReviews(root, reviewOptions);
+  const byId = new Map(reviewed.map((candidate) => [candidateId(candidate), candidate]));
+  // An event is publishable only when every member was reviewed in this run.
+  const publishedEvents = events.map((event) => {
+    const members = event.members.map((member) => byId.get(candidateId(member))).filter(Boolean);
+    if (!members.length || members.length !== event.members.length) return null;
+    return { ...event, members };
+  }).filter(Boolean);
+  const items = publishedEvents.length ? publishedEvents.map((event) => {
+    const members = event.members;
+    const representative = members[0];
+    const groupedRepresentative = event.members.find((member) => candidateId(member) === candidateId(representative)) || representative;
+    const memberReviews = members.map((member) => reviews.get(candidateId(member))).filter(Boolean);
+    const review = reviews.get(candidateId(representative)) || null;
+    return {
+      ...representative, ...groupedRepresentative,
+      event_id: event.event_id, independence_group: event.independence_group,
+      fact_confidence: { ...(representative.fact_confidence || {}), ...(groupedRepresentative.fact_confidence || {}), independence_group: event.independence_group },
+      source_refs: members.map((member) => member.source_ref || member.final_url || member.source_url),
+      source_types: [...new Set(members.map((member) => member.source_type))],
+      source_ratings: [...new Set(members.map((member) => member.source_rating).filter(Boolean))],
+      evidence_status: memberReviews.length === members.length ? (memberReviews.every((entry) => entry.evidence_status === 'reviewed') ? 'reviewed' : (memberReviews[0]?.evidence_status || 'human_reviewed')) : 'review_incomplete',
+      method_tags: review?.method_tags || representative.method_tags || [],
+      perspective_note: review?.perspective_note || representative.perspective_note || '',
+      alternative_explanations: review?.alternative_explanations || representative.alternative_explanations || [],
+      reviewed_by: review?.reviewed_by || representative.reviewed_by || null,
+      reviewed_at: review?.reviewed_at || representative.reviewed_at || null,
+      review,
+      member_reviews: memberReviews,
+      checks: members.flatMap((member) => member.checks || [])
+    };
+  }) : reviewed.map((candidate) => {
+    const review = reviews.get(candidateId(candidate)) || null;
+    return { ...candidate, evidence_status: review ? (review.evidence_status || 'reviewed') : 'review_incomplete', method_tags: review?.method_tags || candidate.method_tags || [], perspective_note: review?.perspective_note || candidate.perspective_note || '', alternative_explanations: review?.alternative_explanations || candidate.alternative_explanations || [], reviewed_by: review?.reviewed_by || candidate.reviewed_by || null, reviewed_at: review?.reviewed_at || candidate.reviewed_at || null, review, checks: candidate.checks || [] };
+  });
+  if (!items.length) throw new NoPublishedSnapshotError();
+  const snapshot = {
+    schema_version: 'p2.publication.v1', run_id: runManifest.run_id, config_hash: runManifest.config_hash,
+    config_version: runManifest.config_version, methodology_version: runManifest.methodology_version,
+    prompt_version: runManifest.prompt_version, profile_id: runManifest.profile_id, rules_applied: runManifest.rules_version,
+    published_at: isoNow(), publication_state: 'current', review_mode: runManifest.mode,
+    items, events: publishedEvents, evidence_status: items.every((item) => ['reviewed', 'human_reviewed'].includes(item.evidence_status)) ? (items.every((item) => item.evidence_status === 'reviewed') ? 'reviewed' : 'human_reviewed') : 'review_incomplete',
+    content_hash: sha256(JSON.stringify({ items, events: publishedEvents }))
+  };
+  const jsonFile = path.join(publicationsDir(root), `${runManifest.run_id}.json`);
+  const mdFile = path.join(publicationsDir(root), `${runManifest.run_id}.md`);
+  await atomicWriteJson(jsonFile, snapshot, { overwrite: false });
+  await atomicWrite(mdFile, renderSnapshot(snapshot), { overwrite: false });
+  const pointerFile = path.join(publicationsDir(root), 'current.json');
+  const oldPointer = await readJson(pointerFile, { current_run_id: null, stale_run_ids: [] });
+  const pointer = { schema_version: 'p2.publication-pointer.v1', current_run_id: runManifest.run_id, current_file: jsonFile, stale_run_ids: oldPointer.current_run_id ? [oldPointer.current_run_id, ...(oldPointer.stale_run_ids || [])].filter((id, index, values) => id && values.indexOf(id) === index) : (oldPointer.stale_run_ids || []), updated_at: isoNow() };
+  await atomicWriteJson(pointerFile, pointer);
+  return { ...snapshot, file: jsonFile, markdown_file: mdFile, pointer_file: pointerFile };
+}
+
+export async function publicationState(root, runId) {
+  const pointer = await readJson(path.join(publicationsDir(root), 'current.json'), null);
+  if (!pointer || !runId) return 'unknown';
+  if (pointer.current_run_id === runId) return 'current';
+  if ((pointer.stale_run_ids || []).includes(runId)) return 'stale';
+  return 'unknown';
+}
+
+export async function readSnapshot(root, runId) {
+  const file = path.join(publicationsDir(root), `${runId}.json`);
+  const snapshot = await readJson(file, null);
+  if (!snapshot) return null;
+  return { ...snapshot, publication_state: await publicationState(root, runId) };
+}
+
+export async function readCurrentSnapshot(root) {
+  const pointer = await readJson(path.join(publicationsDir(root), 'current.json'), null);
+  if (!pointer?.current_file) return null;
+  try { return { ...(await readJson(pointer.current_file)), publication_state: 'current' }; } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+export function renderSnapshot(snapshot) {
+  const lines = [`# 晴汐情报台随取简报`, '', `- run_id: ${snapshot.run_id}`, `- config_version: ${snapshot.config_version}`, `- methodology_version: ${snapshot.methodology_version}`, `- review_mode: ${snapshot.review_mode || 'unknown'}`, `- evidence_status: ${snapshot.evidence_status}`, ''];
+  for (const [index, item] of snapshot.items.entries()) {
+    const confidence = item.fact_confidence || {};
+    const verification = item.verification || {};
+    lines.push(`## ${index + 1}. ${item.page_title || item.title || '(无标题)'}`);
+    lines.push(`- score: ${item.score ?? '未评分'}${item.is_s_tier ? ' · S-tier(raw)' : ''}`);
+    lines.push(`- fact_confidence: ${confidence.level || 'unknown'} · verification: ${confidence.verification_level || verification.status || 'unverified'}`);
+    lines.push(`- checks: ${(item.checks || []).map((check) => check.check_id).join(', ') || 'none'}`);
+    lines.push(`- source: ${item.final_url || item.source_url || ''}`);
+    lines.push(`- reviewed_by: ${item.review?.reviewed_by || 'unknown'}`);
+    lines.push(''); lines.push(item.summary || item.body || ''); lines.push('');
+  }
+  return `${lines.join('\n').trim()}\n`;
+}
+
+
+===== FILE: src/sources/adapters.js =====
+
+import { fetchPublic } from './fetch.js';
+import { normalizeSignal } from './normalize.js';
+
+export class SourceAdapter {
+  constructor(definition) { this.definition = definition; }
+  async collect(_options = {}) { return []; }
+}
+
+export class ArxivAdapter extends SourceAdapter {
+  async collect({ query = null, fetchOptions = {} } = {}) {
+    if (!this.definition.endpoint) return [];
+    const url = new URL(this.definition.endpoint);
+    const configuredQuery = (this.definition.categories || []).map((category) => `cat:${category}`).join(' OR ');
+    url.searchParams.set('search_query', query || configuredQuery || 'all:"on-device"');
+    url.searchParams.set('start', '0'); url.searchParams.set('max_results', String(Math.min(8, fetchOptions.maxResults || 8)));
+    const item = await fetchPublic(url.href, { ...fetchOptions, source_type: 'paper', source_id: this.definition.id, publisher: this.definition.publisher || 'arXiv', source_rating: this.definition.source_rating });
+    return item.fetch_status === 'failed' ? [item] : parseAtomLike(item, 'paper');
+  }
+}
+
+export class BiorxivAdapter extends SourceAdapter {
+  async collect({ fetchOptions = {} } = {}) {
+    const end = fetchOptions.asOf ? new Date(fetchOptions.asOf) : new Date();
+    const start = new Date(end.getTime() - 14 * 86400000);
+    const fmt = (date) => date.toISOString().slice(0, 10);
+    const endpoint = `${this.definition.endpoint.replace(/\/$/, '')}/${fmt(start)}/${fmt(end)}`;
+    const signal = await fetchPublic(endpoint, { ...fetchOptions, source_type: 'paper', source_id: this.definition.id, publisher: this.definition.publisher || 'bioRxiv', source_rating: this.definition.source_rating });
+    if (signal.fetch_status === 'failed') return [signal];
+    return parseBiorxiv(signal);
+  }
+}
+
+export class GithubAdapter extends SourceAdapter {
+  async collect({ fetchOptions = {} } = {}) {
+    const repos = this.definition.repositories || [];
+    const items = [];
+    for (const repo of repos.slice(0, 8)) {
+      const url = `${this.definition.endpoint.replace(/\/$/, '')}/repos/${repo}/releases?per_page=3`;
+      const signal = await fetchPublic(url, { ...fetchOptions, source_type: 'code', source_id: this.definition.id, publisher: this.definition.publisher || 'GitHub', source_rating: this.definition.source_rating });
+      if (signal.fetch_status === 'failed') items.push(signal);
+      else items.push(...parseGithub(signal, repo));
+    }
+    return items;
+  }
+}
+
+export class RssAdapter extends SourceAdapter {
+  async collect({ fetchOptions = {} } = {}) {
+    const items = [];
+    for (const feed of (this.definition.feeds || []).slice(0, 8)) {
+      let publisher = this.definition.publisher || null;
+      try { publisher ||= new URL(feed).hostname; } catch {}
+      const signal = await fetchPublic(feed, { ...fetchOptions, source_type: 'official', source_id: this.definition.id, publisher, source_rating: this.definition.source_rating });
+      if (signal.fetch_status === 'failed') items.push(signal);
+      else items.push(...parseAtomLike(signal, 'official'));
+    }
+    return items;
+  }
+}
+
+export class CommunityAdapter extends SourceAdapter {
+  async collect() {
+    return [normalizeSignal({ source_url: 'about:community-disabled', final_url: 'about:community-disabled', source_id: this.definition.id, source_type: 'community', source_rating: this.definition.source_rating || 'C', fetch_status: 'failed', skip_reason: 'CANCELLED', body: '' })];
+  }
+}
+
+function entryBase(signal, overrides = {}) {
+  const { source_provenance: _sourceProvenance, provenance: _provenance, raw_ref: _rawRef, text_ref: _textRef, text_hash: _textHash, content_hash: _contentHash, signal_id: _signalId, body: _body, text_body: _textBody, raw_body: parentRaw, ...base } = signal;
+  return {
+    ...base,
+    signal_id: undefined,
+    raw_ref: null,
+    text_ref: null,
+    content_hash: undefined,
+    text_hash: undefined,
+    raw_body: parentRaw || signal.body || '',
+    source_provenance: undefined,
+    provenance: undefined,
+    ...overrides
+  };
+}
+
+function parseAtomLike(signal, type) {
+  const text = String(signal.raw_body || signal.body || '');
+  const chunks = [...text.matchAll(/<(entry|item)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map((match) => match[2]);
+  if (!chunks.length) return [normalizeSignal({ ...entryBase(signal, { source_type: type, body: '', text_body: '', summary: '' }), fetch_status: 'failed', skip_reason: 'EXTRACT_EMPTY', parser_error: 'no Atom/RSS entry or item elements' })];
+  return chunks.slice(0, 8).map((chunk, index) => {
+    const title = clean(tag(chunk, 'title')) || `untitled-${index}`;
+    const atomId = clean(tag(chunk, 'id'));
+    const href = /^https?:/i.test(atomId) ? atomId : (extractLink(chunk) || signal.final_url);
+    const arxivId = href.match(/(?:arxiv(?:\.org\/(?:abs|pdf)\/|:))([0-9]{4}\.\d{4,5})(v\d+)?/i);
+    const identifier = arxivId ? `arXiv:${arxivId[1]}` : undefined;
+    const version = arxivId?.[2] || undefined;
+    const summary = clean(tag(chunk, 'summary') || tag(chunk, 'description') || tag(chunk, 'content') || '');
+    const publisher = signal.source_provenance?.publisher || signal.metadata?.publisher || null;
+    return normalizeSignal(entryBase(signal, {
+      source_url: href, final_url: href, source_type: type,
+      page_title: title, author: clean(tag(chunk, 'name') || tag(chunk, 'author')),
+      published_at: tag(chunk, 'published') || tag(chunk, 'updated') || tag(chunk, 'pubDate'),
+      summary: summary.slice(0, 4000), body: summary, text_body: summary,
+      publisher, identifier, version,
+      metadata: { ...(signal.metadata || {}), publisher, identifier, version, entry_index: index, feed_url: signal.final_url }
+    }));
+  });
+}
+
+function parseBiorxiv(signal) {
+  try {
+    const payload = JSON.parse(signal.raw_body || signal.body);
+    const collection = Array.isArray(payload.collection) ? payload.collection : [];
+    if (!collection.length) return [normalizeSignal({ ...entryBase(signal, { body: '', text_body: '', summary: '' }), fetch_status: 'failed', skip_reason: 'EXTRACT_EMPTY', parser_error: 'bioRxiv collection is empty' })];
+    return collection.slice(0, 8).map((entry, index) => {
+      const identifier = entry.doi ? `doi:${String(entry.doi).toLowerCase()}` : null;
+      const body = String(entry.abstract || '');
+      return normalizeSignal(entryBase(signal, {
+        source_url: entry.doi_url || entry.url || signal.final_url, final_url: entry.doi_url || entry.url || signal.final_url,
+        source_type: 'paper', publisher: signal.source_provenance?.publisher || 'bioRxiv',
+        page_title: entry.title || '', author: entry.authors || '', published_at: entry.date || entry.date_published || null,
+        summary: body, body, text_body: body, identifier, version: entry.version || null,
+        metadata: { ...(signal.metadata || {}), publisher: signal.source_provenance?.publisher || 'bioRxiv', identifier, version: entry.version || null, entry_index: index, feed_url: signal.final_url }
+      }));
+    });
+  } catch (error) {
+    return [normalizeSignal({ ...entryBase(signal, { body: '', text_body: '', summary: '' }), fetch_status: 'failed', skip_reason: 'EXTRACT_EMPTY', parser_error: `bioRxiv JSON parse failed: ${error.message}` })];
+  }
+}
+
+function parseGithub(signal, repo) {
+  try {
+    const releases = JSON.parse(signal.raw_body || signal.body);
+    if (!Array.isArray(releases)) return [normalizeSignal({ ...entryBase(signal, { body: '', text_body: '', summary: '' }), fetch_status: 'failed', skip_reason: 'EXTRACT_EMPTY', parser_error: 'GitHub releases response is not an array' })];
+    return releases.slice(0, 8).map((release, index) => {
+      const body = String(release.body || '');
+      const tag = release.tag_name || null;
+      const commitRef = release.target_commitish || null;
+      const commit = /^[0-9a-f]{40}$/i.test(commitRef || '') ? commitRef : null;
+      return normalizeSignal(entryBase(signal, {
+        source_url: release.html_url || signal.final_url, final_url: release.html_url || signal.final_url,
+        source_type: 'code', publisher: signal.source_provenance?.publisher || 'GitHub',
+        page_title: `${repo} ${release.name || tag || ''}`.trim(), published_at: release.published_at || release.created_at,
+        summary: body, body, text_body: body, identifier: repo, version: tag,
+        metadata: { ...(signal.metadata || {}), publisher: signal.source_provenance?.publisher || 'GitHub', repo, tag, commit, commit_ref: commitRef, entry_index: index, feed_url: signal.final_url }
+      }));
+    });
+  } catch (error) {
+    return [normalizeSignal({ ...entryBase(signal, { body: '', text_body: '', summary: '' }), fetch_status: 'failed', skip_reason: 'EXTRACT_EMPTY', parser_error: `GitHub JSON parse failed: ${error.message}` })];
+  }
+}
+
+function tag(text, name) { return text.match(new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'i'))?.[1] || ''; }
+function extractLink(text) {
+  const match = text.match(/<link\b[^>]*?(?:href=["']([^"']+)["'][^>]*)?(?:>([\s\S]*?)<\/link>)?/i);
+  return match ? (match[1] || clean(match[2] || '')) : '';
+}
+function clean(text) { return String(text || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim(); }
+
+export function adaptersForSources(sources) {
+  return sources.map((definition) => {
+    if (definition.type === 'paper' && definition.id === 'biorxiv') return new BiorxivAdapter(definition);
+    if (definition.type === 'paper') return new ArxivAdapter(definition);
+    if (definition.type === 'code') return new GithubAdapter(definition);
+    if (definition.type === 'official') return new RssAdapter(definition);
+    return new CommunityAdapter(definition);
+  });
+}
+
+export { parseAtomLike, parseBiorxiv, parseGithub };
+
+
+===== FILE: src/sources/arxiv.js =====
+
+export { ArxivAdapter } from './adapters.js';
+
+
+===== FILE: src/sources/biorxiv.js =====
+
+export { BiorxivAdapter } from './adapters.js';
+
+
+===== FILE: src/sources/community.js =====
+
+export { CommunityAdapter } from './adapters.js';
+
+
+===== FILE: src/sources/fetch.js =====
+
+import { TextDecoder } from 'node:util';
+import { assertSafeUrl, assertSafeUrlResolved } from '../security/url.js';
+import { normalizeSignal } from './normalize.js';
+import { sha256, isoNow } from '../util.js';
+
+const FAILURE_CODES = new Set(['FETCH_TIMEOUT', 'HTTP_ERROR', 'AUTH_REQUIRED', 'RATE_LIMITED', 'DECODE_FAILED', 'EXTRACT_EMPTY', 'CONTENT_TRUNCATED', 'BLOCKED_URL', 'CANCELLED']);
+
+function charsetFrom(headers, bytes) {
+  const header = headers.get('content-type')?.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
+  if (header) return { charset: header.toLowerCase() === 'gb2312' ? 'gbk' : header.toLowerCase(), source: 'header' };
+  const meta = new TextDecoder('latin1').decode(bytes.slice(0, 2048)).match(/charset\s*=\s*["']?([^;"'\s/>]+)/i)?.[1];
+  if (meta) return { charset: meta.toLowerCase() === 'gb2312' ? 'gbk' : meta.toLowerCase(), source: 'meta' };
+  return { charset: 'utf-8', source: 'default' };
+}
+
+function decode(bytes, charset) {
+  try { return new TextDecoder(charset === 'gbk' ? 'gb18030' : charset, { fatal: false }).decode(bytes); }
+  catch (error) { const wrapped = new Error(`decode failed: ${error.message}`); wrapped.code = 'DECODE_FAILED'; throw wrapped; }
+}
+
+function cleanHtml(text) {
+  return String(text)
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ').trim();
+}
+
+function safeHeaders(headers) {
+  const result = {};
+  for (const name of ['content-type', 'content-length', 'location', 'etag', 'last-modified']) {
+    const value = headers.get(name);
+    if (value !== null) result[name] = value;
+  }
+  return result;
+}
+
+function failure(input, code, error, extra = {}) {
+  if (!FAILURE_CODES.has(code)) throw error || new Error(`Unknown fetch failure ${code}`);
+  const message = error?.message || String(error || code);
+  return normalizeSignal({
+    source_url: input,
+    final_url: extra.final_url || input,
+    ...extra,
+    fetched_at: extra.fetched_at || isoNow(),
+    fetch_status: 'failed',
+    skip_reason: code,
+    fetch_error: message,
+    body: '', raw_body: '', text_body: '',
+    content_hash: sha256(''), extractor_version: 'p2-fetch-v2'
+  });
+}
+
+async function readLimitedBody(response, maxBytes) {
+  if (!response.body) return { buffer: Buffer.alloc(0), truncated: false };
+  const chunks = []; let total = 0; let truncated = false;
+  for await (const chunk of response.body) {
+    const part = Buffer.from(chunk);
+    const remaining = maxBytes - total;
+    if (remaining <= 0) { truncated = true; break; }
+    if (part.length > remaining) { chunks.push(part.subarray(0, remaining)); total += remaining; truncated = true; break; }
+    chunks.push(part); total += part.length;
+  }
+  if (truncated) { try { await response.body.cancel(); } catch {} }
+  return { buffer: Buffer.concat(chunks, total), truncated };
+}
+
+export async function fetchPublic(input, options = {}) {
+  const initial = typeof input === 'string' ? input : input.url;
+  const sourceType = typeof input === 'string' ? (options.source_type || 'unknown') : (input.source_type || 'unknown');
+  const sourceExtra = {
+    source_type: sourceType,
+    source_id: options.source_id || null,
+    publisher: options.publisher || null,
+    source_rating: options.source_rating || null
+  };
+  const maxBytes = options.maxBytes ?? 2_000_000;
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const maxRedirects = options.maxRedirects ?? 3;
+  const resolveDns = options.resolveDns !== false;
+  let current;
+  try { current = assertSafeUrl(initial); }
+  catch (error) { if (error.code === 'BLOCKED_URL') return failure(initial, 'BLOCKED_URL', error, sourceExtra); throw error; }
+  const redirectChain = [current.href];
+  const deadline = Date.now() + timeoutMs;
+  let response;
+  let hops = 0;
+  while (true) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return failure(initial, 'FETCH_TIMEOUT', new Error('request deadline exceeded'), { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+    if (resolveDns) {
+      try { await assertSafeUrlResolved(current); }
+      catch (error) {
+        if (error.code === 'BLOCKED_URL') return failure(initial, 'BLOCKED_URL', error, { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+        if (error.code === 'DNS_RESOLUTION_FAILED') return failure(initial, 'HTTP_ERROR', error, { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+        throw error;
+      }
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), remaining);
+    try {
+      response = await fetch(current, {
+        redirect: 'manual', signal: controller.signal,
+        headers: { accept: 'text/html,application/atom+xml,application/rss+xml,application/json;q=0.9,*/*;q=0.1', 'user-agent': 'qingxi-intel-p2/0.1' }
+      });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get('location');
+        if (!location || ++hops > maxRedirects) { try { await response.body?.cancel(); } catch {} return failure(initial, 'BLOCKED_URL', new Error('redirect limit exceeded'), { ...sourceExtra, final_url: current.href, http_status: response.status, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain }); }
+        try { current = assertSafeUrl(new URL(location, current)); }
+        catch (error) { if (error.code === 'BLOCKED_URL') { try { await response.body?.cancel(); } catch {} return failure(initial, 'BLOCKED_URL', error, { ...sourceExtra, final_url: current.href, http_status: response.status, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain }); } throw error; }
+        redirectChain.push(current.href);
+        continue;
+      }
+      if (response.status === 401 || response.status === 403) { try { await response.body?.cancel(); } catch {} return failure(initial, 'AUTH_REQUIRED', new Error(`HTTP ${response.status}`), { ...sourceExtra, final_url: current.href, http_status: response.status, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain }); }
+      if (response.status === 429) { try { await response.body?.cancel(); } catch {} return failure(initial, 'RATE_LIMITED', new Error('HTTP 429'), { ...sourceExtra, final_url: current.href, http_status: response.status, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain }); }
+      if (!response.ok) { try { await response.body?.cancel(); } catch {} return failure(initial, 'HTTP_ERROR', new Error(`HTTP ${response.status}`), { ...sourceExtra, final_url: current.href, http_status: response.status, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain }); }
+      const { buffer, truncated } = await readLimitedBody(response, maxBytes);
+      const { charset, source } = charsetFrom(response.headers, buffer);
+      const rawBody = decode(buffer, charset);
+      if (!rawBody.trim()) return failure(initial, 'EXTRACT_EMPTY', new Error('empty response'), { ...sourceExtra, final_url: current.href, http_status: response.status, content_type: response.headers.get('content-type') || 'application/octet-stream', charset_used: charset, charset_source: source, response_headers: safeHeaders(response.headers), redirect_chain: redirectChain });
+      const contentType = response.headers.get('content-type') || 'application/octet-stream';
+      const htmlLike = /text\/html|application\/xhtml/i.test(contentType) || /<html\b|<body\b/i.test(rawBody);
+      const textBody = htmlLike ? cleanHtml(rawBody) : rawBody;
+      const title = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || rawBody.match(/<title[^>]*>([^\n]{1,200})/i)?.[1] || '';
+      const completedAt = isoNow();
+      return normalizeSignal({
+        source_url: initial, final_url: current.href, ...sourceExtra,
+        fetched_at: completedAt, http_status: response.status, content_type: contentType,
+        charset_used: charset, charset_source: source, page_title: cleanHtml(title),
+        raw_body: rawBody, body: rawBody, text_body: textBody,
+        summary: textBody.slice(0, 4000), truncated,
+        original_chars: rawBody.length, fetch_status: truncated ? 'partial' : 'ok',
+        skip_reason: truncated ? 'CONTENT_TRUNCATED' : null,
+        content_hash: sha256(rawBody), extractor_version: 'p2-fetch-v2',
+        redirect_chain: redirectChain, response_headers: safeHeaders(response.headers),
+        metadata: { response_url: current.href, source_id: sourceExtra.source_id, publisher: sourceExtra.publisher }
+      });
+    } catch (error) {
+      if (controller.signal.aborted || error.name === 'AbortError' || error.name === 'TimeoutError') return failure(initial, 'FETCH_TIMEOUT', error, { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+      if (error.code === 'DECODE_FAILED') return failure(initial, 'DECODE_FAILED', error, { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+      if (error instanceof TypeError || ['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'].includes(error.code)) return failure(initial, 'HTTP_ERROR', error, { ...sourceExtra, final_url: current.href, redirect_chain: redirectChain });
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+}
+
+export { FAILURE_CODES };
+
+
+===== FILE: src/sources/github.js =====
+
+export { GithubAdapter } from './adapters.js';
+
+
+===== FILE: src/sources/normalize.js =====
+
+import { sha256, normalizeWhitespace, truncate, isoNow } from '../util.js';
+import { canonicalizeUrl } from '../security/url.js';
+
+export const SIGNAL_FIELDS = [
+  'source_url', 'final_url', 'source_type', 'fetched_at', 'http_status', 'content_type', 'charset_used',
+  'charset_source', 'page_title', 'author', 'published_at', 'extractor_version', 'content_hash', 'raw_ref',
+  'text_ref', 'truncated', 'original_chars', 'fetch_status', 'skip_reason'
+];
+
+/**
+ * Normalize one SignalItem while keeping the fetched response and the extracted
+ * item text distinct. `content_hash` always refers to raw_body when supplied;
+ * `text_hash` refers to the extracted/derived body.
+ */
+export function normalizeSignal(input = {}) {
+  const rawBody = String(input.raw_body ?? input.body ?? input.text ?? '');
+  const extractedBody = String(input.text_body ?? input.body ?? input.text ?? '');
+  const sourceUrl = input.source_url || input.url;
+  if (!sourceUrl) throw new Error('SignalItem requires source_url');
+  let finalUrl = input.final_url || sourceUrl;
+  try { finalUrl = canonicalizeUrl(finalUrl); } catch { finalUrl = String(finalUrl); }
+  const originalChars = input.original_chars ?? rawBody.length;
+  const maxChars = input.max_chars ?? 120_000;
+  const text = extractedBody.length > maxChars ? extractedBody.slice(0, maxChars) : extractedBody;
+  const rawHash = input.content_hash || sha256(rawBody);
+  const sourceProvenance = input.source_provenance || {
+    source_id: input.source_id || input.metadata?.source_id || null,
+    source_type: input.source_type || 'unknown',
+    publisher: input.publisher || input.metadata?.publisher || input.author || null,
+    source_url: String(sourceUrl),
+    final_url: finalUrl,
+    fetched_at: input.fetched_at || isoNow(),
+    raw_ref: input.raw_ref || null,
+    text_ref: input.text_ref || null,
+    content_hash: rawHash,
+    identifier: input.identifier || input.metadata?.identifier || null,
+    version: input.version || input.metadata?.version || null,
+    source_rating: input.source_rating || null
+  };
+  const legacyProvenance = input.provenance || {
+    source_ref: input.source_ref || finalUrl,
+    source_url: String(sourceUrl),
+    final_url: finalUrl,
+    source_type: input.source_type || 'unknown',
+    source_rating: input.source_rating || null,
+    fetched_at: input.fetched_at || isoNow(),
+    raw_ref: input.raw_ref || null,
+    text_ref: input.text_ref || null,
+    content_hash: rawHash
+  };
+  return {
+    signal_id: input.signal_id || `sig_${sha256(`${finalUrl}|${input.published_at || ''}|${input.page_title || ''}`).slice(0, 20)}`,
+    source_url: String(sourceUrl), final_url: finalUrl,
+    source_type: input.source_type || 'unknown', fetched_at: input.fetched_at || isoNow(),
+    http_status: input.http_status ?? null, content_type: input.content_type || 'text/plain',
+    response_headers: input.response_headers || {}, redirect_chain: input.redirect_chain || [],
+    fetch_error: input.fetch_error || null, parser_error: input.parser_error || null,
+    charset_used: input.charset_used || 'utf-8', charset_source: input.charset_source || 'default',
+    page_title: normalizeWhitespace(input.page_title || input.title || ''),
+    author: normalizeWhitespace(input.author || ''), published_at: input.published_at || null,
+    extractor_version: input.extractor_version || 'p2-normalize-v2', content_hash: rawHash,
+    text_hash: input.text_hash || sha256(text),
+    raw_ref: input.raw_ref || null, text_ref: input.text_ref || null,
+    truncated: Boolean(input.truncated ?? extractedBody.length > maxChars), original_chars: originalChars,
+    fetch_status: input.fetch_status || 'ok', skip_reason: input.skip_reason || null,
+    summary: truncate(normalizeWhitespace(input.summary || text), input.summary_chars || 4000),
+    body: text,
+    raw_body: rawBody,
+    text_body: text,
+    source_ref: input.source_ref || finalUrl,
+    identifier: input.identifier ?? sourceProvenance.identifier ?? null,
+    version: input.version ?? sourceProvenance.version ?? null,
+    source_rating: input.source_rating || null,
+    source_provenance: sourceProvenance,
+    provenance: legacyProvenance,
+    fact_confidence: input.fact_confidence || { level: 'unknown', confidence_basis: [], verification_level: 'unverified', independence_group: input.independence_group || null, evidence_refs: [] },
+    fact_credibility: input.fact_credibility || { status: 'unassessed', score: null, basis: [] },
+    news_importance: input.news_importance || { level: 'unknown', score: null, basis: [] },
+    interest_score: input.interest_score ?? null,
+    interest_relevance: input.interest_relevance || { status: 'unassessed', score: null, basis: [] },
+    evidence_status: input.evidence_status || 'unreviewed',
+    method_tags: input.method_tags || [],
+    perspective_note: input.perspective_note || '',
+    alternative_explanations: input.alternative_explanations || [],
+    reviewed_by: input.reviewed_by || null,
+    reviewed_at: input.reviewed_at || null,
+    verification: input.verification || { status: 'unverified', checks: [] },
+    checks: input.checks || [],
+    metadata: input.metadata || {}
+  };
+}
+
+
+===== FILE: src/sources/rss.js =====
+
+export { RssAdapter } from './adapters.js';
+
+
+===== FILE: src/store.js =====
+
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { atomicWrite, atomicWriteJson, ensureDir, isoNow, randomId, sha256, readJson } from './util.js';
+
+export const DATA_DIRS = ['raw', 'candidates', 'evidence', 'reviews', 'publications'];
+
+export async function initStore(root) {
+  for (const dir of DATA_DIRS) await ensureDir(path.join(root, 'data', dir));
+  await ensureDir(path.join(root, 'reports'));
+  return path.join(root, 'data');
+}
+
+function dataPath(root, bucket, name) {
+  if (!DATA_DIRS.includes(bucket)) throw new Error(`Unknown data bucket: ${bucket}`);
+  return path.join(root, 'data', bucket, name);
+}
+
+function safeFileId(value) {
+  const id = String(value);
+  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === '.' || id === '..') { const error = new Error(`Unsafe storage id: ${id}`); error.code = 'PATH_ESCAPE'; throw error; }
+  return id;
+}
+
+/** Raw material is append-only: a repeated source URL gets a new immutable record. */
+export async function appendRaw(root, record, body = '') {
+  await initStore(root);
+  const fetchedAt = record.fetched_at || isoNow();
+  const rawBody = String(record.raw_body ?? body ?? '');
+  const textBody = String(record.text_body ?? record.body ?? body ?? '');
+  const digest = record.content_hash || sha256(rawBody);
+  const textDigest = record.text_hash || sha256(textBody);
+  const id = safeFileId(record.raw_id || `${fetchedAt.replace(/[-:.TZ]/g, '')}_${digest.slice(0, 12)}_${randomId('raw').slice(-10)}`);
+  const rawName = `${id}.txt`;
+  const textName = `${id}.text.txt`;
+  const metaName = `${id}.json`;
+  const rawRef = dataPath(root, 'raw', rawName);
+  const separateTextRef = dataPath(root, 'raw', textName);
+  const textRef = textBody === rawBody ? rawRef : separateTextRef;
+  const metaRef = dataPath(root, 'raw', metaName);
+  // Each artifact is immutable. Raw and extracted text are separate when
+  // extraction changed the response; identical fixture text reuses one file.
+  await atomicWrite(rawRef, rawBody, { overwrite: false });
+  if (textRef !== rawRef) await atomicWrite(textRef, textBody, { overwrite: false });
+  const provenance = { ...(record.source_provenance || {}), raw_ref: rawRef, text_ref: textRef, content_hash: digest, text_hash: textDigest };
+  const legacy = { ...(record.provenance || {}), raw_ref: rawRef, text_ref: textRef, content_hash: digest, text_hash: textDigest };
+  const stored = {
+    ...record, raw_id: id, content_hash: digest, text_hash: textDigest, raw_ref: rawRef, text_ref: textRef,
+    source_provenance: provenance, provenance: legacy, stored_at: isoNow()
+  };
+  await atomicWriteJson(metaRef, stored, { overwrite: false });
+  return stored;
+}
+
+export async function appendJson(root, bucket, record, prefix = bucket) {
+  await initStore(root);
+  if (!DATA_DIRS.includes(bucket)) throw new Error(`Unknown data bucket: ${bucket}`);
+  const id = safeFileId(record.storage_id || record.id || record.candidate_id || record.review_id || record.evidence_id || randomId(prefix));
+  const file = dataPath(root, bucket, `${id}.json`);
+  const stored = { ...record, id, storage_id: id, stored_at: record.stored_at || isoNow() };
+  await atomicWriteJson(file, stored, { overwrite: false });
+  return { ...stored, file };
+}
+
+export async function listJson(root, bucket) {
+  const dir = path.join(root, 'data', bucket);
+  await ensureDir(dir);
+  const names = (await fs.readdir(dir)).filter((name) => name.endsWith('.json')).sort();
+  return Promise.all(names.map((name) => readJson(path.join(dir, name))));
+}
+
+export async function writeRunManifest(root, manifest) {
+  await initStore(root);
+  const file = dataPath(root, 'candidates', `run-${manifest.run_id}.manifest.json`);
+  await atomicWriteJson(file, manifest, { overwrite: false });
+  return file;
+}
+
+
+===== FILE: src/util.js =====
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function sha256(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+export function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
+export function hashObject(value) {
+  return sha256(stableStringify(value));
+}
+
+export async function ensureDir(dir) {
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
+}
+
+export async function readText(file, fallback = undefined) {
+  try { return await fs.readFile(file, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT' && fallback !== undefined) return fallback; throw error; }
+}
+
+export async function readJson(file, fallback = undefined) {
+  const text = await readText(file, fallback === undefined ? undefined : null);
+  if (text === null) return fallback;
+  try { return JSON.parse(text); }
+  catch (error) { error.message = `Invalid JSON at ${file}: ${error.message}`; throw error; }
+}
+
+/** Write then rename in the same directory. Existing files are never overwritten by default. */
+export async function atomicWrite(file, data, { overwrite = true } = {}) {
+  const dir = path.dirname(file);
+  await ensureDir(dir);
+  if (!overwrite) {
+    try { await fs.access(file); const error = new Error(`Refusing to overwrite immutable file: ${file}`); error.code = 'IMMUTABLE_EXISTS'; throw error; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`);
+  const content = Buffer.isBuffer(data) ? data : String(data);
+  const handle = await fs.open(tmp, 'w');
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } finally { await handle.close(); }
+  await fs.rename(tmp, file);
+  return file;
+}
+
+export async function atomicWriteJson(file, value, options = {}) {
+  return atomicWrite(file, `${JSON.stringify(value, null, 2)}\n`, options);
+}
+
+export function isoNow() { return new Date().toISOString(); }
+
+export function randomId(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
+}
+
+export function truncate(text, maxChars) {
+  const value = String(text ?? '');
+  return value.length > maxChars ? `${value.slice(0, maxChars)}\n[…truncated]` : value;
+}
+
+export function normalizeWhitespace(text) { return String(text ?? '').replace(/\s+/g, ' ').trim(); }
+
+export function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+
+===== FILE: test/fetch.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fetchPublic } from '../src/sources/fetch.js';
+
+test('public fetch records charset provenance and truncation without storing secrets', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(Buffer.from([0x3c,0x74,0x69,0x74,0x6c,0x65,0x3e,0xc4,0xe3,0xba,0xc3,0x3c,0x2f,0x74,0x69,0x74,0x6c,0x65,0x3e,0x20,0x66,0x6f,0x6f,0x74,0x6e,0x6f,0x74,0x65]), { status: 200, headers: { 'content-type': 'text/html; charset=gb2312' } });
+    const signal = await fetchPublic('https://example.com/public', { source_type: 'official', source_id: 'example', source_rating: 'S', maxBytes: 128, resolveDns: false });
+    assert.equal(signal.fetch_status, 'ok');
+    assert.equal(signal.charset_used, 'gbk');
+    assert.equal(signal.charset_source, 'header');
+    assert.equal(signal.source_provenance.source_id, 'example');
+    assert.equal(signal.source_provenance.source_rating, 'S');
+    assert.match(signal.body, /你好/);
+
+    globalThis.fetch = async () => new Response('0123456789abcdef', { status: 200, headers: { 'content-type': 'text/plain' } });
+    const partial = await fetchPublic('https://example.com/large', { maxBytes: 5, resolveDns: false });
+    assert.equal(partial.truncated, true);
+    assert.equal(partial.skip_reason, 'CONTENT_TRUNCATED');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+===== FILE: test/fixtures/README.md =====
+
+固定夹具用于离线验收，不代表真实事实。每条记录保留 source_id/source_type/publisher/source_ref/source_rating、原文引用字段和独立的 fact_confidence/news_importance/interest_score；夹具中的事实可信度默认 unknown，必须人工 review 后才能发布。
+
+===== FILE: test/fixtures/signals.json =====
+
+{
+  "signals": [
+    {
+      "signal_id": "fixture-arxiv-1",
+      "source_url": "https://arxiv.org/abs/2501.12345v1?utm_source=feed",
+      "final_url": "https://arxiv.org/abs/2501.12345v1?utm_source=feed",
+      "source_type": "paper",
+      "source_ref": "https://arxiv.org/abs/2501.12345v1",
+      "source_id": "arxiv",
+      "publisher": "Example Research Lab",
+      "identifier": "arXiv:2501.12345",
+      "version": "v1",
+      "source_rating": "A",
+      "fact_confidence": {"level":"unknown","confidence_basis":["abstract and methods need review"],"verification_level":"unverified","independence_group":null,"evidence_refs":["https://arxiv.org/abs/2501.12345v1"]},
+      "news_importance": {"level":"unknown","score":null,"basis":[]},
+      "interest_score": null,
+      "published_at": "2026-11-27T08:00:00Z",
+      "page_title": "On-device memory routing for compact language agents",
+      "author": "Example Research Lab",
+      "summary": "We evaluate a memory routing method on mobile hardware and report latency, memory use, and failure cases.",
+      "body": "We evaluate a memory routing method on mobile hardware and report latency, memory use, and failure cases.",
+      "fact_credibility": {"status":"provisional","score":null,"basis":["method and failure cases are available"]},
+      "evidence_status": "unreviewed",
+      "verification": {"status":"unverified","checks":[]}
+    },
+    {
+      "signal_id": "fixture-github-1",
+      "source_url": "https://github.com/example/memory-router/releases/tag/v1.2.0",
+      "final_url": "https://github.com/example/memory-router/releases/tag/v1.2.0",
+      "source_type": "code",
+      "source_ref": "https://github.com/example/memory-router/commit/abc123",
+      "source_id": "github",
+      "publisher": "example",
+      "identifier": "example/memory-router",
+      "version": "v1.2.0",
+      "source_rating": "S",
+      "fact_confidence": {"level":"unknown","confidence_basis":["release notes need review"],"verification_level":"unverified","independence_group":null,"evidence_refs":["https://github.com/example/memory-router/commit/abc123"]},
+      "news_importance": {"level":"unknown","score":null,"basis":[]},
+      "interest_score": null,
+      "published_at": "2026-11-27T10:00:00Z",
+      "page_title": "On-device memory routing for compact language agents v1.2.0",
+      "summary": "Release notes for the memory routing implementation, including mobile benchmark scripts.",
+      "body": "Release notes for the memory routing implementation, including mobile benchmark scripts.",
+      "fact_credibility": {"status":"provisional","score":null,"basis":["commit and release notes are addressable"]},
+      "evidence_status": "unreviewed",
+      "verification": {"status":"unverified","checks":[]}
+    },
+    {
+      "signal_id": "fixture-other-1",
+      "source_url": "https://example.org/official/mobile-ai-update?gclid=abc",
+      "final_url": "https://example.org/official/mobile-ai-update?gclid=abc",
+      "source_type": "official",
+      "source_ref": "https://example.org/official/mobile-ai-update",
+      "source_id": "official-rss",
+      "publisher": "Example Official",
+      "identifier": "mobile-ai-update",
+      "version": "2026-11-26",
+      "source_rating": "S",
+      "fact_confidence": {"level":"unknown","confidence_basis":["official page still needs review"],"verification_level":"unverified","independence_group":null,"evidence_refs":["https://example.org/official/mobile-ai-update"]},
+      "news_importance": {"level":"unknown","score":null,"basis":[]},
+      "interest_score": null,
+      "published_at": "2026-11-26T10:00:00Z",
+      "page_title": "A separate mobile inference runtime update",
+      "summary": "An official update announces a different runtime and compatibility matrix.",
+      "body": "An official update announces a different runtime and compatibility matrix.",
+      "evidence_status": "unreviewed",
+      "verification": {"status":"unverified","checks":[]}
+    }
+  ]
+}
+
+
+===== FILE: test/merge.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mergeSignals } from '../src/merge.js';
+
+test('same arXiv item and GitHub release merge while retaining independent evidence group', () => {
+  const events = mergeSignals([
+    { signal_id: 'paper', final_url: 'https://arxiv.org/abs/2501.12345v1', source_url: 'https://arxiv.org/abs/2501.12345v1', source_type: 'paper', source_rating: 'A', page_title: 'On-device memory routing for compact language agents', published_at: '2026-11-27' },
+    { signal_id: 'code', final_url: 'https://github.com/example/memory-router/releases/tag/v1', source_url: 'https://github.com/example/memory-router/releases/tag/v1', source_type: 'code', source_rating: 'S', page_title: 'On-device memory routing for compact language agents v1', published_at: '2026-11-27' }
+  ]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].members.length, 2);
+  assert.equal(events[0].evidence[0].relation, 'context_only');
+  assert.equal(events[0].evidence[0].independence_group, events[0].independence_group);
+  assert.deepEqual(new Set(events[0].evidence.map((item) => item.source_rating)), new Set(['A', 'S']));
+});
+
+test('unrelated records do not merge by source rating', () => {
+  const events = mergeSignals([
+    { signal_id: 'a', final_url: 'https://example.com/a', source_type: 'official', source_rating: 'S', page_title: 'New neural interface benchmark', published_at: '2026-11-27' },
+    { signal_id: 'b', final_url: 'https://example.com/b', source_type: 'official', source_rating: 'S', page_title: 'Chocolate fermentation temperature study', published_at: '2026-11-27' }
+  ]);
+  assert.equal(events.length, 2);
+});
+
+
+===== FILE: test/normalize.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSignal } from '../src/sources/normalize.js';
+
+test('SignalItem preserves provenance and separates confidence axes', () => {
+  const item = normalizeSignal({ source_url: 'https://example.com/a', source_id: 'official', source_type: 'official', publisher: 'Publisher', source_rating: 'S', body: 'Text', fact_confidence: { level: 'low', confidence_basis: ['unverified'], verification_level: 'unverified', independence_group: 'unknown', evidence_refs: ['https://example.com/a'] }, news_importance: { level: 'unknown', score: null, basis: [] }, interest_score: null });
+  assert.equal(item.source_provenance.source_id, 'official');
+  assert.equal(item.source_provenance.source_rating, 'S');
+  assert.equal(item.fact_confidence.level, 'low');
+  assert.equal(item.fact_confidence.independence_group, 'unknown');
+  assert.equal(item.news_importance.level, 'unknown');
+  assert.equal(item.interest_score, null);
+});
+
+
+===== FILE: test/p2-regression.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sha256 } from '../src/util.js';
+import { llmConfig } from '../src/scoring/score.js';
+import { ArxivAdapter, BiorxivAdapter, GithubAdapter, RssAdapter } from '../src/sources/adapters.js';
+import { runOnce } from '../src/index.js';
+import { assertSafeUrlResolved } from '../src/security/url.js';
+import { fetchPublic } from '../src/sources/fetch.js';
+import { readCurrentSnapshot } from '../src/snapshot.js';
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function tempProject() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qx-p2-'));
+  await fs.cp(path.join(projectRoot, 'config'), path.join(root, 'config'), { recursive: true });
+  return root;
+}
+
+function response(body, contentType = 'application/xml', status = 200) {
+  return new Response(body, { status, headers: { 'content-type': contentType } });
+}
+
+test('LLM config exposes missing, misconfigured, and available states', () => {
+  assert.equal(llmConfig({}).state, 'missing');
+  assert.equal(llmConfig({ QX_LLM_API_KEY: 'probe', QX_LLM_ENDPOINT: 'not-a-url' }).state, 'misconfigured');
+  assert.equal(llmConfig({ QX_LLM_API_KEY: 'probe', QX_LLM_ENDPOINT: 'https://api.deepseek.com/chat/completions' }).state, 'available');
+});
+
+test('DNS rebinding to a private address is blocked before transport', async () => {
+  await assert.rejects(
+    assertSafeUrlResolved('https://public.example/feed', { lookup: async () => [{ address: '127.0.0.1', family: 4 }] }),
+    (error) => error.code === 'BLOCKED_URL'
+  );
+  await assert.doesNotReject(assertSafeUrlResolved('https://public.example/feed', { lookup: async () => [{ address: '2001:db8::1', family: 6 }] }));
+});
+
+test('HTML extraction preserves footnotes and code text while dropping scripts', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => response('<html><head><title>Article</title><script>secret()</script></head><body><p>正文。</p><pre>const answer = 42;</pre><p class="footnote">[1] footnote evidence</p></body></html>', 'text/html');
+  try {
+    const item = await fetchPublic('https://example.org/article', { source_type: 'official', source_id: 'official-rss', resolveDns: false });
+    assert.equal(item.fetch_status, 'ok');
+    assert.match(item.text_body, /正文/);
+    assert.match(item.text_body, /const answer = 42;/);
+    assert.match(item.text_body, /footnote evidence/);
+    assert.doesNotMatch(item.text_body, /secret\(\)/);
+    assert.match(item.raw_body, /<pre>/);
+    assert.notEqual(item.content_hash, item.text_hash);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('all four adapters replay raw responses and rebuild entry provenance', async () => {
+  const originalFetch = globalThis.fetch;
+  const atom = '<feed><entry><id>http://arxiv.org/abs/2501.12345v2</id><title>AI term</title><summary>abstract</summary><published>2026-11-27</published></entry></feed>';
+  const bio = JSON.stringify({ collection: [{ doi: '10.1101/2026.01.01.123456', title: 'Bio title', abstract: 'Bio abstract', date: '2026-11-27' }] });
+  const github = JSON.stringify([{ name: 'Release', tag_name: 'v1.2.0', target_commitish: 'a'.repeat(40), body: 'release body', html_url: 'https://github.com/acme/repo/releases/tag/v1.2.0', published_at: '2026-11-27T00:00:00Z' }]);
+  const rss = '<rss><channel><item><title>News</title><link>https://example.org/news/1</link><description>News body</description><pubDate>Thu, 27 Nov 2026 00:00:00 GMT</pubDate></item></channel></rss>';
+  globalThis.fetch = async (url) => {
+    const value = String(url);
+    if (value.includes('arxiv')) return response(atom);
+    if (value.includes('biorxiv')) return response(bio, 'application/json');
+    if (value.includes('github')) return response(github, 'application/json');
+    return response(rss);
+  };
+  try {
+    const [arxiv] = await new ArxivAdapter({ id: 'arxiv', endpoint: 'https://export.arxiv.org/api/query', categories: ['cs.AI'], source_rating: 'C' }).collect({ fetchOptions: { resolveDns: false } });
+    const [biorxiv] = await new BiorxivAdapter({ id: 'biorxiv', endpoint: 'https://api.biorxiv.org/details/biorxiv/', source_rating: 'C' }).collect({ fetchOptions: { asOf: '2026-11-28T00:00:00Z', resolveDns: false } });
+    const [githubItem] = await new GithubAdapter({ id: 'github', endpoint: 'https://api.github.com', repositories: ['acme/repo'], source_rating: 'S' }).collect({ fetchOptions: { resolveDns: false } });
+    const [rssItem] = await new RssAdapter({ id: 'official-rss', feeds: ['https://example.org/feed.xml'], source_rating: 'S' }).collect({ fetchOptions: { resolveDns: false } });
+    assert.equal(arxiv.source_provenance.identifier, 'arXiv:2501.12345');
+    assert.equal(arxiv.source_provenance.version, 'v2');
+    assert.equal(arxiv.source_provenance.raw_ref, null);
+    assert.equal(arxiv.source_provenance.content_hash, sha256(atom));
+    assert.equal(biorxiv.source_provenance.identifier, 'doi:10.1101/2026.01.01.123456');
+    assert.equal(biorxiv.source_provenance.publisher, 'bioRxiv');
+    assert.equal(githubItem.source_provenance.identifier, 'acme/repo');
+    assert.equal(githubItem.source_provenance.version, 'v1.2.0');
+    assert.equal(githubItem.metadata.commit, 'a'.repeat(40));
+    assert.equal(rssItem.source_provenance.publisher, 'example.org');
+    for (const item of [arxiv, biorxiv, githubItem, rssItem]) {
+      assert.equal(item.fetch_status, 'ok');
+      assert.ok(item.raw_body.length > 0);
+      assert.equal(item.content_hash, item.source_provenance.content_hash);
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('RSS adapter isolates one failed feed and preserves failure diagnostics', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => String(url).includes('bad') ? response('denied', 'text/plain', 503) : response('<rss><channel><item><title>Good</title><link>https://example.org/good</link><description>body</description></item></channel></rss>');
+  try {
+    const items = await new RssAdapter({ id: 'official-rss', feeds: ['https://bad.example/feed', 'https://good.example/feed'], source_rating: 'S' }).collect({ fetchOptions: { resolveDns: false } });
+    assert.equal(items.length, 2);
+    const failed = items.find((item) => item.fetch_status === 'failed');
+    const good = items.find((item) => item.fetch_status === 'ok');
+    assert.equal(failed.skip_reason, 'HTTP_ERROR');
+    assert.equal(failed.http_status, 503);
+    assert.ok(failed.response_headers);
+    assert.deepEqual(failed.redirect_chain, ['https://bad.example/feed']);
+    assert.equal(good.page_title, 'Good');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('fixture runs are run-scoped, failed signals never publish, G6 checks attach, and old reviews cannot authorize a new run', async () => {
+  const root = await tempProject();
+  const fixture = path.join(root, 'fixture.json');
+  const signals = [
+    { signal_id: 'fixture-causal', source_url: 'https://arxiv.org/abs/2501.12345v1', final_url: 'https://arxiv.org/abs/2501.12345v1', source_type: 'paper', source_id: 'arxiv', identifier: 'arXiv:2501.12345', version: 'v1', page_title: 'Counterfactual intervention study', summary: 'A causal mechanism and counterfactual analysis on mobile AI.', body: 'A causal mechanism and counterfactual analysis on mobile AI.', published_at: '2026-11-27T08:00:00Z' },
+    { signal_id: 'fixture-failed', source_url: 'https://example.org/fail', final_url: 'https://example.org/fail', source_type: 'official', source_id: 'official-rss', fetch_status: 'failed', skip_reason: 'HTTP_ERROR', body: '' }
+  ];
+  await fs.writeFile(fixture, JSON.stringify({ signals }));
+  const savedEnv = { key: process.env.QX_LLM_API_KEY, endpoint: process.env.QX_LLM_ENDPOINT, model: process.env.QX_LLM_MODEL };
+  delete process.env.QX_LLM_API_KEY; delete process.env.QX_LLM_ENDPOINT; delete process.env.QX_LLM_MODEL;
+  try {
+    const first = await runOnce({ root, fixture: 'fixture.json', approve: ['all'] });
+    assert.equal(first.counts.signals, 2);
+    assert.equal(first.counts.fetch_failed, 1);
+    assert.equal(first.counts.checks_triggered, 2);
+    const candidateFiles = (await fs.readdir(path.join(root, 'data', 'candidates'))).filter((name) => name.includes(first.run_id) && name.endsWith('.json'));
+    const causalCandidate = JSON.parse(await fs.readFile(path.join(root, 'data', 'candidates', candidateFiles.find((name) => name.includes('fixture-causal'))), 'utf8'));
+    assert.equal(causalCandidate.source_provenance.identifier, 'arXiv:2501.12345');
+    assert.equal(causalCandidate.source_provenance.version, 'v1');
+    assert.equal(causalCandidate.skip_reason, null);
+    assert.equal(causalCandidate.score_skip_reason, 'LLM_KEY_MISSING');
+    assert.equal(first.publication.status, undefined);
+    const firstSnapshot = await readCurrentSnapshot(root);
+    assert.equal(firstSnapshot.evidence_status, 'reviewed');
+    assert.equal(firstSnapshot.items.length, 1);
+    assert.deepEqual(firstSnapshot.items[0].checks.map((check) => check.check_id), ['concept_history', 'counterfactual']);
+
+    const second = await runOnce({ root, fixture: 'fixture.json', approve: [] });
+    assert.notEqual(first.run_id, second.run_id);
+    assert.equal(second.publication.status, 'NO_PUBLISHED_SNAPSHOT');
+    const stillFirst = await readCurrentSnapshot(root);
+    assert.equal(stillFirst.run_id, first.run_id);
+
+    const third = await runOnce({ root, fixture: 'fixture.json', approve: ['all'] });
+    assert.notEqual(first.run_id, third.run_id);
+    assert.equal(third.publication.status, undefined);
+    const latest = await readCurrentSnapshot(root);
+    assert.equal(latest.run_id, third.run_id);
+  } finally {
+    if (savedEnv.key === undefined) delete process.env.QX_LLM_API_KEY; else process.env.QX_LLM_API_KEY = savedEnv.key;
+    if (savedEnv.endpoint === undefined) delete process.env.QX_LLM_ENDPOINT; else process.env.QX_LLM_ENDPOINT = savedEnv.endpoint;
+    if (savedEnv.model === undefined) delete process.env.QX_LLM_MODEL; else process.env.QX_LLM_MODEL = savedEnv.model;
+  }
+});
+
+
+===== FILE: test/scoring.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseScoreResponse, scoreCandidate } from '../src/scoring/score.js';
+import { buildBlindInput, buildBlindPrompt } from '../src/scoring/prompt.js';
+import { readBudget } from '../src/scoring/budget.js';
+
+const candidate = { candidate_id: 'c1', published_at: '2026-11-27', page_title: 'A title', summary: 'A summary', source_url: 'https://secret.example', source_rating: 'S', old_score: 100, tags: ['secret'] };
+
+test('score response parser repairs fences and trailing comma but enforces contract', () => {
+  assert.equal(parseScoreResponse('```json\n{"score": 91,}\n```'), 91);
+  assert.throws(() => parseScoreResponse('{"score": 91, "reason":"leak"}'));
+  assert.throws(() => parseScoreResponse('{"score": 101}'));
+});
+
+test('blind input excludes provenance, old scores, thresholds, and tags', () => {
+  const input = buildBlindInput(candidate);
+  assert.deepEqual(Object.keys(input).sort(), ['published_at', 'summary', 'title']);
+  const prompt = buildBlindPrompt(candidate, '# rubric');
+  assert.equal(prompt.includes('secret.example'), false);
+  assert.equal(prompt.includes('secret'), false);
+  assert.equal(prompt.includes('old_score'), false);
+});
+
+test('missing LLM is explicit and does not call budget', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qx-budget-'));
+  const result = await scoreCandidate(candidate, { root, rubricText: '# rubric', client: { state: 'missing' } });
+  assert.equal(result.llm_state, 'missing');
+  assert.equal(result.skip_reason, 'LLM_KEY_MISSING');
+  assert.equal((await readBudget(root)).reserved, 0);
+});
+
+test('double sampling reserves two calls before transport and averages', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qx-budget-'));
+  const seen = [];
+  const result = await scoreCandidate(candidate, { root, rubricText: '# rubric', client: { state: 'available', score: async (input, prompt) => { seen.push({ input, prompt }); return seen.length === 1 ? 90 : 92; } } });
+  assert.equal(result.score, 91);
+  assert.equal(result.sample_scores.length, 2);
+  assert.equal((await readBudget(root)).reserved, 2);
+  assert.equal(seen[0].input.source_url, undefined);
+});
+
+
+===== FILE: test/snapshot.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { initStore } from '../src/store.js';
+import { recordReview } from '../src/reviews.js';
+import { publishSnapshot, readCurrentSnapshot } from '../src/snapshot.js';
+
+test('only reviewed candidates publish and merged events produce one item', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qx-snapshot-')); await initStore(root);
+  const candidates = [
+    { candidate_id: 'paper', signal_id: 'paper', page_title: 'Same', summary: 'paper', source_ref: 'https://arxiv.org/abs/2501.12345' },
+    { candidate_id: 'code', signal_id: 'code', page_title: 'Same', summary: 'code', source_ref: 'https://github.com/a/b' },
+    { candidate_id: 'unreviewed', signal_id: 'unreviewed', page_title: 'No', summary: 'no' }
+  ];
+  await recordReview(root, { candidate_id: 'paper', decision: 'approve', reviewed_by: 'tester' });
+  await recordReview(root, { candidate_id: 'code', decision: 'approve', reviewed_by: 'tester' });
+  const result = await publishSnapshot(root, { runManifest: { run_id: 'r1', config_hash: 'c', config_version: 'v', methodology_version: 'm', prompt_version: 'p', profile_id: 'profile', rules_version: 'rules' }, candidates, events: [{ event_id: 'e1', independence_group: 'ind_1', members: candidates.slice(0, 2) }] });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].independence_group, 'ind_1');
+  assert.equal(result.items[0].evidence_status, 'reviewed');
+  assert.equal(result.items[0].reviewed_by, 'tester');
+  assert.equal((await readCurrentSnapshot(root)).run_id, 'r1');
+  assert.equal((await fs.readdir(path.join(root, 'data', 'publications'))).some((name) => name === 'r1.json'), true);
+});
+
+
+===== FILE: test/store.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { appendRaw } from '../src/store.js';
+import { normalizeSignal } from '../src/sources/normalize.js';
+
+test('raw store is append-only and updates source provenance references', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qx-raw-'));
+  const signal = normalizeSignal({ source_url: 'https://example.com/item', source_id: 'fixture', source_type: 'official', body: 'same body' });
+  const first = await appendRaw(root, signal, signal.body);
+  const second = await appendRaw(root, signal, signal.body);
+  assert.notEqual(first.raw_id, second.raw_id);
+  assert.equal(first.source_provenance.raw_ref, first.raw_ref);
+  assert.equal(first.source_provenance.text_ref, first.text_ref);
+  assert.equal((await fs.readdir(path.join(root, 'data', 'raw'))).length, 4);
+});
+
+
+===== FILE: test/url.test.js =====
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assertSafeUrl, canonicalizeUrl, canonicalKey, checkRedirectChain } from '../src/security/url.js';
+
+test('canonicalizeUrl removes tracking params, hash, and sorts params', () => {
+  assert.equal(canonicalizeUrl('HTTPS://Example.COM/a?utm_source=x&b=2&a=1#frag'), 'https://example.com/a?a=1&b=2');
+  assert.equal(canonicalizeUrl('https://example.com/a?b=2&a=1&utm_campaign=x'), 'https://example.com/a?a=1&b=2');
+  assert.match(canonicalKey('https://example.com/a?utm_source=x'), /^[a-f0-9]{64}$/);
+});
+
+test('SSRF gate rejects local, private, credentials, and non-http URLs', () => {
+  for (const value of ['http://localhost/a', 'http://127.0.0.1/', 'http://10.0.0.1/', 'http://192.168.1.1/', 'file:///etc/passwd', 'https://user:pass@example.com']) {
+    assert.throws(() => assertSafeUrl(value), { code: 'BLOCKED_URL' });
+  }
+  assert.doesNotThrow(() => assertSafeUrl('https://example.com/public'));
+});
+
+test('redirect chains re-check every URL and enforce hop limit', () => {
+  assert.throws(() => checkRedirectChain(['https://example.com', 'http://127.0.0.1']), { code: 'BLOCKED_URL' });
+  assert.throws(() => checkRedirectChain(['https://example.com', 'https://example.org', 'https://example.net'], { maxRedirects: 1 }), { code: 'BLOCKED_URL' });
+});

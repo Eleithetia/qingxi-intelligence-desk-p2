@@ -1,0 +1,242 @@
+{
+  "schema_version": "qingxi.p2.audit-material.round5.v1",
+  "created_at": "2026-11-28T11:34:46.667Z",
+  "file_count": 47,
+  "files": [
+    {
+      "path": "config/methodology.md",
+      "bytes": 511,
+      "sha256": "373f097b53ade2bda4063916510a803cdc6b351ab68b88913253ad514233ebb0"
+    },
+    {
+      "path": "config/profile.md",
+      "bytes": 428,
+      "sha256": "709eb040bc33181396be9368500217faeb4366fe2dee2ebb785d7c44ee2dce1d"
+    },
+    {
+      "path": "config/rubric.md",
+      "bytes": 673,
+      "sha256": "8beec130aefba91e68bc15736bfed6fa0a66186d3b202445e99c159abd45a708"
+    },
+    {
+      "path": "config/rules.md",
+      "bytes": 635,
+      "sha256": "7c75b210061d83ffd0a580e0851bf7b5ff5c486266c20583e581778435888e27"
+    },
+    {
+      "path": "config/sources.json",
+      "bytes": 842,
+      "sha256": "d87562ede41a7019e19160d111ac6c4d976ddae833528b9a2023cbaeb787ff54"
+    },
+    {
+      "path": "gpt-任务书-P2实现-20261126.md",
+      "bytes": 8321,
+      "sha256": "8ef37b91600a2c74197ba872c16e9f66618cf200b26238691de6677ddb623bc0"
+    },
+    {
+      "path": "package.json",
+      "bytes": 441,
+      "sha256": "6bdf63fa3e8606a233b9d72cdd016bd11e50da80567992b5e4556e975776bfc2"
+    },
+    {
+      "path": "README.md",
+      "bytes": 6172,
+      "sha256": "ae39e05ab9379a91e6b8e7adc54b22f108800748bb009c72334e4fc7686b34cf"
+    },
+    {
+      "path": "reviews/round4-20261128/kimi-validation-summary.md",
+      "bytes": 3022,
+      "sha256": "8bcdfdddad39197f75dd46520c45895eaf4f684f14baee9073ab94be0bd600cc"
+    },
+    {
+      "path": "reviews/round4-20261128/lead-validation.md",
+      "bytes": 2161,
+      "sha256": "86ead5cf9965ccd90f3d43436e9e8293005b17cd4a18e84763099bac56a29c22"
+    },
+    {
+      "path": "reviews/round5-20261128/audit-prompt-round5.md",
+      "bytes": 3312,
+      "sha256": "a7b6b9732cf496168e83c6bd2eb8fe478969322412a90ee71ecca429fc40bdce"
+    },
+    {
+      "path": "reviews/round5-20261128/lead-validation.md",
+      "bytes": 5135,
+      "sha256": "a2fe32bb6c90610e1d1421a7cc8ba2235ccf867f4582cf693a5b369d1a83f66c"
+    },
+    {
+      "path": "src/checks.js",
+      "bytes": 2611,
+      "sha256": "0d48db7439fde1ea34a6c5fe1cd2f87443b9a63d0f755759b6d203a8b21be4d6"
+    },
+    {
+      "path": "src/config.js",
+      "bytes": 2651,
+      "sha256": "9f501d6c369b3cbc1b95ec6d711d2cf8901d69d23cd9e05ebd47cc56db1e931d"
+    },
+    {
+      "path": "src/index.js",
+      "bytes": 14474,
+      "sha256": "27b5f704dabdbf8ea6205c9a35226028c606c7016df3ae33f4376fdf7bc7155d"
+    },
+    {
+      "path": "src/merge.js",
+      "bytes": 8880,
+      "sha256": "e05767fc75b4fde26535465ba662ecc2b89ef5789b6ee6ecce21e21ee8ee2cc8"
+    },
+    {
+      "path": "src/reviews.js",
+      "bytes": 5889,
+      "sha256": "af72d50a86574dcab8993e9338f0ea2c28da0e2951c9a1b14aca02731589668d"
+    },
+    {
+      "path": "src/scoring/budget.js",
+      "bytes": 8779,
+      "sha256": "83d639c542008f38394684a96870da138421936e7f33a0f2242102f022ef9c46"
+    },
+    {
+      "path": "src/scoring/llm.js",
+      "bytes": 77,
+      "sha256": "3706ed7b2e83a4722aca1d6eaa4df15ed14d35ec5403858c3693166e9970426d"
+    },
+    {
+      "path": "src/scoring/prompt.js",
+      "bytes": 982,
+      "sha256": "21013335bcee6ca5f3f87da0d9c09e65d990d464236c519468609926361f7ab4"
+    },
+    {
+      "path": "src/scoring/rubric.js",
+      "bytes": 226,
+      "sha256": "c730d9f7fe53384a059ab96849a7444eb3f70b7c15468d58bc3cfc6ef4892559"
+    },
+    {
+      "path": "src/scoring/score.js",
+      "bytes": 6252,
+      "sha256": "68c24a27872a79b06fb9826d76ba24b2c6ba123f77972ab12250eb69253ba1f8"
+    },
+    {
+      "path": "src/security/url.js",
+      "bytes": 9081,
+      "sha256": "8663fab2671f9d5cb8ffdf484cb27627f31e3e6dbc924f912dca844d14b5f7ef"
+    },
+    {
+      "path": "src/snapshot.js",
+      "bytes": 19137,
+      "sha256": "1179e79804cdd605870e526f2ce0f0c2c090e59c479008912d4a11a1c9ebecb5"
+    },
+    {
+      "path": "src/sources/adapters.js",
+      "bytes": 11870,
+      "sha256": "a2a76fbf1cb0c82ddad067403755cc6456585609aa74ec25bcbf68ed44df4326"
+    },
+    {
+      "path": "src/sources/arxiv.js",
+      "bytes": 46,
+      "sha256": "2f7f298bda37eb2c744d1a79f623a7df0ae11a1787ee7b44c996520f90d0b199"
+    },
+    {
+      "path": "src/sources/biorxiv.js",
+      "bytes": 48,
+      "sha256": "493e9525303c4da2f29f49a1b099263eca4ab08b297e3a5f5c8240126a48e330"
+    },
+    {
+      "path": "src/sources/community.js",
+      "bytes": 50,
+      "sha256": "07b8ab23812bda6be5bc32539ebf208babafb39df6d52d1be1092b57f1a707c7"
+    },
+    {
+      "path": "src/sources/fetch.js",
+      "bytes": 14100,
+      "sha256": "1121d2a4a4dc60aeaff344882f192da7d0ab726576b3fea1570fe8f2d807f8a1"
+    },
+    {
+      "path": "src/sources/github.js",
+      "bytes": 47,
+      "sha256": "7284619ad2a26b11f574d070f3a312fd50ae7511acd4662eb159e4bb111329f6"
+    },
+    {
+      "path": "src/sources/normalize.js",
+      "bytes": 5430,
+      "sha256": "5e7304f2e78cc2b3d4460c9a66803bad711e5bc9de5d9058161c5dec49f2cb1b"
+    },
+    {
+      "path": "src/sources/rss.js",
+      "bytes": 44,
+      "sha256": "8f280cb26126fa71f9a055f582db10b39cc7237a16c56c66cb7650729699af8e"
+    },
+    {
+      "path": "src/store.js",
+      "bytes": 4650,
+      "sha256": "23f53e59588f09fff17851e660fd5a2f8e3adb361278f6e5bc138253998ffb53"
+    },
+    {
+      "path": "src/util.js",
+      "bytes": 4002,
+      "sha256": "7e8a5e84f4b00cffaeadb9ecc264c626cc6ba7fca098459a6154f81161e185ff"
+    },
+    {
+      "path": "test/fetch.test.js",
+      "bytes": 3603,
+      "sha256": "256f201c5c042db3d8e30f6b5011418ee97d246773feea6bf17014d1c1eaf784"
+    },
+    {
+      "path": "test/fixtures/README.md",
+      "bytes": 297,
+      "sha256": "367fb69bb9bc318d5e6bc72bafb1184073377f5a584c137b46bc0faaf41e0f86"
+    },
+    {
+      "path": "test/fixtures/signals.json",
+      "bytes": 3992,
+      "sha256": "9c08775892919fa7f68646dca83e300a436023275e0105f5e7f85a6aff312ea9"
+    },
+    {
+      "path": "test/hardening-lead.test.js",
+      "bytes": 3070,
+      "sha256": "0f2914893e455e01b48a5c69398249e556e26a4c4248c0733b97da750e142090"
+    },
+    {
+      "path": "test/kimi-followup.test.js",
+      "bytes": 1938,
+      "sha256": "3e1c7a3f1889ffc9e526aa995b69c51795be30c94fef790031bccf2ed421e7fb"
+    },
+    {
+      "path": "test/merge.test.js",
+      "bytes": 1679,
+      "sha256": "2797bd99855624434867d4e19ce3d95d61868945ffef7da80f0f87fd70616016"
+    },
+    {
+      "path": "test/normalize.test.js",
+      "bytes": 995,
+      "sha256": "3deac58e7b12dfdb9d412d7e4835ddd07645715641951846bfdd3495872b5fd1"
+    },
+    {
+      "path": "test/p2-regression.test.js",
+      "bytes": 10408,
+      "sha256": "633c0b659bbdd82a3ee4f9221202f4940d23d1b9235e319b6194d3162ee2d07b"
+    },
+    {
+      "path": "test/review-publication.test.js",
+      "bytes": 11607,
+      "sha256": "7a27b224f1b0871e9388ea8d5cd835fc081f5ac2f0e2108a34ee0edc294847fa"
+    },
+    {
+      "path": "test/scoring.test.js",
+      "bytes": 6495,
+      "sha256": "4bde800769174b4ec731eec1a67c8ad72c09f97505617581771864b109e55656"
+    },
+    {
+      "path": "test/snapshot.test.js",
+      "bytes": 2431,
+      "sha256": "b31c4afef0da686d7e22d32e9afd98ee4674fb04a8e93d3e653ec0a6d84d8914"
+    },
+    {
+      "path": "test/store.test.js",
+      "bytes": 959,
+      "sha256": "d2698bf013066da4c1e707f977ad5ec3d660989eb99f45e128dc197ed3367eb1"
+    },
+    {
+      "path": "test/url.test.js",
+      "bytes": 3254,
+      "sha256": "deafafd108f0ab0874e106e94266b0f88dff7099bd64fcfc1b709fe465b472f1"
+    }
+  ]
+}

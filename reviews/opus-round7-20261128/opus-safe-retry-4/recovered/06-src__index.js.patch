@@ -1,0 +1,33 @@
+--- a/src/index.js
++++ b/src/index.js
+@@
+-import { assertEntryHash } from './hashing.js';
++import { assertEntryHash, computeProvenanceHash } from './hashing.js';
+@@
+ function withEntryHash(signal) {
+   const entryHash = entryHashFor(signal);
++  const provenanceHash = computeProvenanceHash(signal);
+   return {
+     ...signal,
+     entry_hash: entryHash,
+-    source_provenance: { ...(signal.source_provenance || {}), entry_hash: entryHash },
+-    provenance: { ...(signal.provenance || {}), entry_hash: entryHash }
++    candidate_hash: entryHash,
++    source_provenance: { ...(signal.source_provenance || {}), entry_hash: entryHash, provenance_hash: provenanceHash },
++    provenance: { ...(signal.provenance || {}), entry_hash: entryHash, provenance_hash: provenanceHash }
+   };
+ }
+@@
+         run_id: manifest.run_id, config_hash: manifest.config_hash, prompt_version: manifest.prompt_version,
+         prompt_template_version: manifest.prompt_template_version,
+-        candidate_hash: candidate.entry_hash || candidate.candidate_hash || null,
++        candidate_hash: candidate.candidate_hash,
+         check_results: candidate.checks || []
+       });
+@@
+         evidence_status: 'reviewed', run_id: manifest.run_id, config_hash: manifest.config_hash,
+         prompt_version: manifest.prompt_version, prompt_template_version: manifest.prompt_template_version,
+-        candidate_hash: candidate.entry_hash || candidate.candidate_hash || null,
++        candidate_hash: candidate.candidate_hash,
+         check_results: candidate.checks || []
+       });

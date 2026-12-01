@@ -1,0 +1,4 @@
+{
+  "error": "IMMUTABLE_EXISTS",
+  "message": "Refusing to overwrite immutable file: /root/workspace/pw/情报台/data/candidates/candidate_fixture-arxiv-1.json"
+}

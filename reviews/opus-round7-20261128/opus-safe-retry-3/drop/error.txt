@@ -1,0 +1,1 @@
+{"error":{"type":"\u003cnil\u003e","message":"claude-opus-5-5 requires adaptive thinking; omit thinking or use thinking.type=adaptive and output_config.effort (request id: 202611281355562293836008268d9d6n39sxKM7)"},"type":"error"}

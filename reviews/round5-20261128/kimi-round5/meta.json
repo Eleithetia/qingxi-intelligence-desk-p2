@@ -1,0 +1,24 @@
+{
+  "startedAt": "2026-11-28T11:34:54.546Z",
+  "finishedAt": "2026-11-28T11:43:52.522Z",
+  "model": "kimi-k3.1-pro-highspeed",
+  "status": 200,
+  "ok": true,
+  "inputChars": 193250,
+  "contentChars": 9559,
+  "reasoningChars": 125690,
+  "finish": "stop",
+  "usage": {
+    "prompt_tokens": 52124,
+    "completion_tokens": 31026,
+    "total_tokens": 83150,
+    "cached_tokens": 768,
+    "completion_tokens_details": {
+      "reasoning_tokens": 27085
+    },
+    "prompt_tokens_details": {
+      "cached_tokens": 768,
+      "cache_write_tokens": 51200
+    }
+  }
+}

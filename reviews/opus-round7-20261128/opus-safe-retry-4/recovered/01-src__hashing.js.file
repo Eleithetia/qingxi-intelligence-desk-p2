@@ -1,0 +1,127 @@
+import { sha256 } from './util.js';
+import { canonicalizeUrl } from './security/url.js';
+
+export const REVIEW_CONTENT_SCHEMA = 'p3.review-content.v1';
+export const PROVENANCE_SCHEMA = 'p3.provenance.v1';
+
+/**
+ * Fields that can change what a reader actually sees after publication.
+ * Every one of them enters the canonical projection on its own line. There is
+ * deliberately no `a ?? b ?? c` fallback between summary / body / text: a
+ * fallback would let a post-review edit of `summary` keep the old digest when
+ * `body` happens to be present.
+ */
+const PROVENANCE_FIELDS = Object.freeze([
+  'source_id',
+  'source_type',
+  'publisher',
+  'access_kind',
+  'license',
+  'identifier',
+  'version',
+  'retrieved_via'
+]);
+
+function canonicalUrl(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const raw = String(value);
+  try { return canonicalizeUrl(raw); } catch { return raw; }
+}
+
+function firstText(...values) {
+  for (const value of values) {
+    if (value !== undefined && value !== null) return String(value);
+  }
+  return null;
+}
+
+function provenanceProjection(entry = {}) {
+  const raw = entry.source_provenance || entry.provenance || {};
+  const projection = {};
+  for (const field of PROVENANCE_FIELDS) {
+    const value = raw[field] ?? entry[field] ?? null;
+    projection[field] = value === undefined ? null : value;
+  }
+  return projection;
+}
+
+/** The single canonical description of publishable review content. */
+export function reviewContentProjection(entry = {}) {
+  return {
+    schema_version: REVIEW_CONTENT_SCHEMA,
+    title: firstText(entry.page_title, entry.title),
+    summary: firstText(entry.summary),
+    body: firstText(entry.body, entry.body_text),
+    text: firstText(entry.text, entry.text_body),
+    source_url: canonicalUrl(entry.source_url),
+    final_url: canonicalUrl(entry.final_url),
+    identifier: firstText(entry.identifier, entry.metadata?.identifier),
+    version: firstText(entry.version, entry.metadata?.version),
+    published_at: entry.published_at ?? null,
+    provenance: provenanceProjection(entry)
+  };
+}
+
+export function computeEntryHash(entry = {}) {
+  return sha256(JSON.stringify(reviewContentProjection(entry)));
+}
+
+export const computeReviewHash = computeEntryHash;
+export const computeCandidateHash = computeEntryHash;
+
+export function computeProvenanceHash(entry = {}) {
+  const projection = reviewContentProjection(entry);
+  return sha256(JSON.stringify({
+    schema_version: PROVENANCE_SCHEMA,
+    entry_hash: sha256(JSON.stringify(projection)),
+    provenance: projection.provenance
+  }));
+}
+
+function isNonEmptyHash(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Verify every supplied hash slot against the canonical projection. Missing
+ * slots are only tolerated when the caller does not require them; nothing is
+ * silently dropped the way `.filter(Boolean)` used to.
+ */
+export function assertEntryHash(entry = {}, {
+  requireEntryHash = false,
+  requireCandidateHash = false,
+  requireProvenanceHash = false
+} = {}) {
+  const expected = computeEntryHash(entry);
+  const expectedProvenance = computeProvenanceHash(entry);
+  const slots = [
+    ['entry_hash', entry.entry_hash, expected, requireEntryHash],
+    ['candidate_hash', entry.candidate_hash, expected, requireCandidateHash],
+    ['source_provenance.entry_hash', entry.source_provenance?.entry_hash, expected, false],
+    ['provenance.entry_hash', entry.provenance?.entry_hash, expected, false],
+    ['source_provenance.provenance_hash', entry.source_provenance?.provenance_hash, expectedProvenance, requireProvenanceHash],
+    ['provenance.provenance_hash', entry.provenance?.provenance_hash, expectedProvenance, false]
+  ];
+  const problems = [];
+  for (const [name, value, expectedValue, required] of slots) {
+    if (!isNonEmptyHash(value)) {
+      if (required) problems.push({ name, reason: 'missing' });
+      continue;
+    }
+    if (value !== expectedValue) problems.push({ name, reason: 'mismatch', expected: expectedValue, supplied: value });
+  }
+  if (problems.length) {
+    const error = new Error('entry hash does not match canonical review-content projection');
+    error.code = problems.some((problem) => problem.reason === 'missing') ? 'ENTRY_HASH_REQUIRED' : 'ENTRY_HASH_MISMATCH';
+    error.expected = expected;
+    error.expected_provenance_hash = expectedProvenance;
+    error.problems = problems;
+    throw error;
+  }
+  return expected;
+}
+
+/** A candidate must carry both hashes and both must equal the recomputation. */
+export function assertCandidateIntegrity(candidate = {}) {
+  return assertEntryHash(candidate, { requireEntryHash: true, requireCandidateHash: true });
+}

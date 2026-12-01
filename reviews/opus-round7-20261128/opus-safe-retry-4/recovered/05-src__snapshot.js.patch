@@ -1,0 +1,96 @@
+--- a/src/snapshot.js
++++ b/src/snapshot.js
+@@
+ import { atomicWrite, atomicWriteJson, ensureDir, readJson, isoNow, randomId, sha256, stableStringify } from './util.js';
+-import { candidateHash, hasClosedChecks, hasPendingChecks, latestReviews, resolvedChecks } from './reviews.js';
++import { candidateHash, checksClosable, hasPendingChecks, latestReviews, resolvedChecks } from './reviews.js';
++import { listJson } from './store.js';
+@@
+ function candidateId(candidate) { return candidate.candidate_id || candidate.signal_id; }
++
++function memberIdKey(event) {
++  return [...new Set((event.members || []).map(candidateId).filter(Boolean))].sort().join(',');
++}
++
++/** Persisted evidence for this run is the authoritative event membership. */
++async function loadPersistedEvents(root, runId) {
++  if (!runId) return [];
++  let records;
++  try { records = await listJson(root, 'evidence'); }
++  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
++  return records.filter((record) => record && record.event_id && record.run_id === runId);
++}
++
+ function utcDay(value = new Date()) { return new Date(value).toISOString().slice(0, 10); }
+@@
+   const reviews = await latestReviews(root, reviewOptions);
+   const reviewed = candidates.filter((candidate) => {
+     const review = reviews.get(candidateId(candidate));
+     if (['failed', 'partial'].includes(candidate.fetch_status)) return false;
+-    if (candidate.score_failed || hasPendingChecks(candidate) && !hasClosedChecks(candidate, review?.check_results)) return false;
++    if (candidate.score_failed) return false;
+     if (!review || review.decision !== 'approve' || hasPendingChecks(review.check_results)) return false;
++    // G6 closure uses the same fail-closed predicate as resolvedChecks(). A
++    // review may close the original pending checks, but never with a
++    // non-terminal, unknown or empty result.
++    if (!checksClosable(candidate, review)) return false;
+     // Strict runs may publish an explicitly marked pure list when scoring is
+     // unavailable, but never silently turn a missing score into an item.
+     if (!hasScore(candidate) && !hasExplicitUnscoredReason(candidate) && strict) return false;
+     return true;
+   });
++  // Candidate hashes are mandatory and must still equal the canonical
++  // review-content projection, so a post-review summary/body edit cannot reuse
++  // an older approval.
++  for (const candidate of reviewed) {
++    try { candidateHash(candidate); }
++    catch (error) {
++      const failure = new Error(`candidate hash missing or stale: ${candidateId(candidate)}`);
++      failure.code = 'CANDIDATE_HASH_REQUIRED';
++      failure.cause = error;
++      throw failure;
++    }
++  }
+   if (!reviewed.length) throw new NoPublishedSnapshotError();
+   await ensureDir(publicationsDir(root));
+   const byId = new Map(reviewed.map((candidate) => [candidateId(candidate), candidate]));
+-  const eventCandidateIds = new Set(events.flatMap((event) => (event.members || []).map(candidateId)));
+-  // An event is publishable only when every member was reviewed in this run.
+-  // Incomplete events are not flattened into individual items; truly independent
+-  // candidates (not present in any event) are handled separately below.
++  // Event membership cannot be manufactured by omitting events: persisted
++  // evidence for this run is authoritative, a conflicting caller payload is
++  // rejected, and a candidate carrying an event_id is never published as an
++  // independent item while its event stays withheld or partial.
++  const persistedEvents = await loadPersistedEvents(root, runManifest.run_id);
++  const knownEvents = new Map();
++  for (const event of persistedEvents) knownEvents.set(event.event_id, event);
++  for (const event of events) {
++    if (!event?.event_id) continue;
++    const persisted = knownEvents.get(event.event_id);
++    if (persisted && memberIdKey(persisted) !== memberIdKey(event)) {
++      const error = new Error(`event membership mismatch for ${event.event_id}`);
++      error.code = 'EVENT_PROVENANCE_MISMATCH';
++      throw error;
++    }
++    if (!persisted) knownEvents.set(event.event_id, event);
++  }
++  const eventCandidateIds = new Set();
++  for (const event of knownEvents.values()) {
++    for (const member of event.members || []) {
++      const id = candidateId(member);
++      if (id) eventCandidateIds.add(id);
++    }
++  }
++  for (const candidate of reviewed) {
++    if (candidate.event_id) eventCandidateIds.add(candidateId(candidate));
++  }
++  // An event is publishable only when every member was reviewed in this run.
++  // Incomplete events are not flattened into individual items; truly independent
++  // candidates (not present in any event) are handled separately below.
+   const publishedEvents = [];
+   const eventItems = [];
+-  for (const event of events) {
++  for (const event of knownEvents.values()) {
+     const members = (event.members || []).map((member) => byId.get(candidateId(member))).filter(Boolean);
+     if (!members.length || members.length !== (event.members || []).length) continue;

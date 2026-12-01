@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "node": "v24.22.1",
+  "config_hash": "e40faf1ffeaa8dda5ef551209c95e4c5527c5df70c3c71a324b7c2948a483e80",
+  "prompt_version": "8beec130ae",
+  "prompt_template_version": "d856403cbd",
+  "llm_state": "missing",
+  "llm_reason": null,
+  "budget": {
+    "date": "2026-11-28",
+    "reserved": 0,
+    "consumed": 0,
+    "limit": 40,
+    "available": 40,
+    "events": 0
+  },
+  "publication": {
+    "run_id": "20261128061631_72214e3b",
+    "item_count": 2,
+    "evidence_status": "reviewed"
+  }
+}

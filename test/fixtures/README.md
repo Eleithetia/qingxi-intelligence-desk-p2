@@ -1,0 +1,1 @@
+固定夹具用于离线验收，不代表真实事实。每条记录保留 source_id/source_type/publisher/source_ref/source_rating、原文引用字段和独立的 fact_confidence/news_importance/interest_score；夹具中的事实可信度默认 unknown，必须人工 review 后才能发布。

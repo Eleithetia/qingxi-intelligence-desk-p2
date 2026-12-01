@@ -1,0 +1,33 @@
+{
+  "startedAt": "2026-11-28T13:57:18.236Z",
+  "finishedAt": "2026-11-28T14:04:17.115Z",
+  "model": "claude-opus-5-5",
+  "status": 200,
+  "ok": true,
+  "inputChars": 102150,
+  "contentChars": 69975,
+  "stopReason": "max_tokens",
+  "usage": {
+    "input_tokens": 47527,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "output_tokens": 50000,
+    "output_tokens_details": {
+      "thinking_tokens": 18400
+    },
+    "iterations": [
+      {
+        "input_tokens": 47527,
+        "output_tokens": 50000,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "type": "message"
+      }
+    ]
+  },
+  "handoff_complete": false
+}

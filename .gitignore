@@ -1,0 +1,10 @@
+# 密钥：真实 API key 只在本地，不入库
+llm-env.sh
+
+# 运行数据与运行状态：会频繁变化，不入库
+data/
+budget.json
+budget.json.*
+
+# 依赖
+node_modules/
